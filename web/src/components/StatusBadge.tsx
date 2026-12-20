@@ -1,4 +1,4 @@
-import type { SessionStatus } from "../types";
+import type { QuotaWait, SessionStatus } from "../types";
 
 /* Heat semantics: running is hot (ember, the one glow in the app),
    cold machine processes are steel, waiting is amber, success is
@@ -62,18 +62,45 @@ const statusConfig: Record<
   },
 };
 
-export default function StatusBadge({ status }: { status: SessionStatus }) {
-  const config = statusConfig[status] ?? statusConfig.pending;
+const quotaReason: Record<QuotaWait["reason"], string> = {
+  rate_limited: "rate limit",
+  overloaded: "provider overloaded",
+  usage_limit: "usage limit",
+  key_backoff: "key backing off",
+};
+
+function quotaTitle(wait: QuotaWait): string {
+  const at = new Date(wait.next_attempt_at).toLocaleString();
+  const attempt =
+    wait.attempt > 0
+      ? ` · retry ${wait.attempt}${wait.max_attempts ? `/${wait.max_attempts}` : ""}`
+      : "";
+  return `${quotaReason[wait.reason] ?? wait.reason}${attempt} · next attempt ${at}`;
+}
+
+export default function StatusBadge({
+  status,
+  waitingForQuota,
+}: {
+  status: SessionStatus;
+  waitingForQuota?: QuotaWait;
+}) {
+  const waiting = status === "pending" ? waitingForQuota : undefined;
+  const config = waiting
+    ? { label: "Waiting for quota", tone: statusConfig.pending.tone }
+    : (statusConfig[status] ?? statusConfig.pending);
+  const dot = "dot" in config ? config.dot : undefined;
 
   return (
     <span
+      title={waiting ? quotaTitle(waiting) : undefined}
       className={`inline-flex items-center gap-1.5 rounded-[4px] border px-2 py-0.5 font-mono text-[10px] font-medium tracking-[0.08em] uppercase ${config.tone}`}
     >
       <span
         className={`size-1.5 rounded-full bg-current ${
-          config.dot === "ember"
+          dot === "ember"
             ? "animate-ember"
-            : config.dot === "pulse"
+            : dot === "pulse"
               ? "animate-soft-pulse"
               : ""
         }`}

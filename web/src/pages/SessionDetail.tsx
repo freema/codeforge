@@ -234,7 +234,10 @@ export default function SessionDetail() {
               {repoName}
             </h2>
           </div>
-          <StatusBadge status={session.status} />
+          <StatusBadge
+            status={session.status}
+            waitingForQuota={session.waiting_for_quota}
+          />
           {session.session_type && (
             <span className="rounded-[4px] border border-edge bg-surface-alt px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-fg-3 uppercase">
               {session.session_type}

@@ -20,6 +20,7 @@ export type {
   SessionToolRef,
   CLIEntry,
   PRStatus,
+  QuotaWait,
 } from "./session";
 export type { StreamEventType, StreamEvent } from "./stream";
 export type { HealthResponse } from "./health";
