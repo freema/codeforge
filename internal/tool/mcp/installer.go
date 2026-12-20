@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 )
@@ -80,6 +81,11 @@ func buildMCPServers(servers []Server) map[string]interface{} {
 		var args []string
 		switch command {
 		case "npx":
+			if bin := preinstalledBin(srv.Package); bin != "" {
+				command = bin
+				args = append([]string{}, srv.Args...)
+				break
+			}
 			args = append([]string{"-y", srv.Package}, srv.Args...)
 		case "docker":
 			args = append([]string{"run", "-i", "--rm", srv.Package}, srv.Args...)
@@ -97,6 +103,78 @@ func buildMCPServers(servers []Server) map[string]interface{} {
 		mcpServers[srv.Name] = entry
 	}
 	return mcpServers
+}
+
+var globalNodeModules = func() string {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		return ""
+	}
+	if resolved, err := filepath.EvalSymlinks(node); err == nil {
+		node = resolved
+	}
+	return filepath.Join(filepath.Dir(filepath.Dir(node)), "lib", "node_modules")
+}
+
+// npx resolves a package against the registry even when it is installed globally,
+// so a preinstalled MCP server is started directly to work without registry egress.
+func preinstalledBin(spec string) string {
+	root := globalNodeModules()
+	if root == "" || spec == "" {
+		return ""
+	}
+
+	name, version := spec, ""
+	if i := strings.LastIndexByte(spec, '@'); i > 0 {
+		name, version = spec[:i], spec[i+1:]
+	}
+
+	pkgDir := filepath.Join(root, filepath.FromSlash(name))
+	data, err := os.ReadFile(filepath.Join(pkgDir, "package.json"))
+	if err != nil {
+		return ""
+	}
+	var pkg struct {
+		Name    string          `json:"name"`
+		Version string          `json:"version"`
+		Bin     json.RawMessage `json:"bin"`
+	}
+	if json.Unmarshal(data, &pkg) != nil || pkg.Name != name {
+		return ""
+	}
+	if version != "" && version != pkg.Version {
+		return ""
+	}
+
+	rel := packageBin(name, pkg.Bin)
+	if rel == "" {
+		return ""
+	}
+	bin := filepath.Join(pkgDir, filepath.FromSlash(rel))
+	if !strings.HasPrefix(bin, pkgDir+string(filepath.Separator)) {
+		return ""
+	}
+	if info, err := os.Stat(bin); err != nil || info.IsDir() {
+		return ""
+	}
+	return bin
+}
+
+func packageBin(name string, raw json.RawMessage) string {
+	var single string
+	if json.Unmarshal(raw, &single) == nil {
+		return single
+	}
+	var bins map[string]string
+	if json.Unmarshal(raw, &bins) != nil || len(bins) == 0 {
+		return ""
+	}
+	if len(bins) == 1 {
+		for _, rel := range bins {
+			return rel
+		}
+	}
+	return bins[name[strings.LastIndexByte(name, '/')+1:]]
 }
 
 // writeConfigFile serializes the MCP config and writes it to workDir/relPath,

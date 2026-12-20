@@ -118,3 +118,92 @@ func assertGitignored(t *testing.T, dir, entry string) {
 	}
 	t.Errorf(".gitignore missing %q; contents:\n%s", entry, data)
 }
+
+func fakeGlobalPackage(t *testing.T, root, name, packageJSON string, files ...string) {
+	t.Helper()
+	dir := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(packageJSON), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("#!/usr/bin/env node\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func withGlobalNodeModules(t *testing.T, root string) {
+	t.Helper()
+	orig := globalNodeModules
+	globalNodeModules = func() string { return root }
+	t.Cleanup(func() { globalNodeModules = orig })
+}
+
+func TestBuildMCPServers_PreinstalledPackage(t *testing.T) {
+	root := t.TempDir()
+	withGlobalNodeModules(t, root)
+	fakeGlobalPackage(t, root, "@playwright/mcp",
+		`{"name":"@playwright/mcp","version":"0.0.88","bin":{"playwright-mcp":"cli.js"}}`, "cli.js")
+	fakeGlobalPackage(t, root, "single-bin",
+		`{"name":"single-bin","version":"1.0.0","bin":"index.js"}`, "index.js")
+	fakeGlobalPackage(t, root, "@scope/multi",
+		`{"name":"@scope/multi","version":"1.0.0","bin":{"other":"a.js","multi":"b.js"}}`, "a.js", "b.js")
+	fakeGlobalPackage(t, root, "ambiguous",
+		`{"name":"ambiguous","version":"1.0.0","bin":{"x":"a.js","y":"b.js"}}`, "a.js", "b.js")
+	fakeGlobalPackage(t, root, "escape",
+		`{"name":"escape","version":"1.0.0","bin":"../single-bin/index.js"}`)
+
+	tests := []struct {
+		name        string
+		pkg         string
+		args        []string
+		wantCommand string
+		wantArgs    []string
+	}{
+		{"scoped package by name", "@playwright/mcp", []string{"--headless"},
+			filepath.Join(root, "@playwright", "mcp", "cli.js"), []string{"--headless"}},
+		{"matching pinned version", "@playwright/mcp@0.0.88", nil,
+			filepath.Join(root, "@playwright", "mcp", "cli.js"), []string{}},
+		{"string bin", "single-bin", nil,
+			filepath.Join(root, "single-bin", "index.js"), []string{}},
+		{"bin named after package", "@scope/multi", nil,
+			filepath.Join(root, "@scope", "multi", "b.js"), []string{}},
+		{"different pinned version falls back to npx", "@playwright/mcp@0.0.70", nil,
+			"npx", []string{"-y", "@playwright/mcp@0.0.70"}},
+		{"dist tag falls back to npx", "@playwright/mcp@latest", nil,
+			"npx", []string{"-y", "@playwright/mcp@latest"}},
+		{"ambiguous bin falls back to npx", "ambiguous", nil,
+			"npx", []string{"-y", "ambiguous"}},
+		{"bin outside the package falls back to npx", "escape", nil,
+			"npx", []string{"-y", "escape"}},
+		{"not installed falls back to npx", "@sentry/mcp-server", []string{"--x"},
+			"npx", []string{"-y", "@sentry/mcp-server", "--x"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildMCPServers([]Server{{Name: "s", Command: "npx", Package: tt.pkg, Args: tt.args}})
+			entry := got["s"].(map[string]interface{})
+			if entry["command"] != tt.wantCommand {
+				t.Errorf("command = %v, want %v", entry["command"], tt.wantCommand)
+			}
+			args := entry["args"].([]string)
+			if strings.Join(args, " ") != strings.Join(tt.wantArgs, " ") || len(args) != len(tt.wantArgs) {
+				t.Errorf("args = %q, want %q", args, tt.wantArgs)
+			}
+		})
+	}
+}
+
+func TestBuildMCPServers_NoNodeFallsBackToNpx(t *testing.T) {
+	withGlobalNodeModules(t, "")
+
+	got := buildMCPServers([]Server{{Name: "s", Command: "npx", Package: "@playwright/mcp"}})
+	entry := got["s"].(map[string]interface{})
+	if entry["command"] != "npx" {
+		t.Errorf("command = %v, want npx", entry["command"])
+	}
+}
