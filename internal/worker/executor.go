@@ -338,8 +338,7 @@ func (e *Executor) setupWorkspace(sessionCtx, parentCtx context.Context, t *sess
 		}
 	}
 
-	// First iteration: clone, unless this is a retry of a run whose
-	// workspace (and the work done in it) is still there.
+	// First iteration: clone
 	retryReuse := false
 	if t.Iteration <= 1 && t.RetryAttempt > 0 {
 		if _, err := os.Stat(workDir); err == nil {

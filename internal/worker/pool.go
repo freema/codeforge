@@ -309,8 +309,6 @@ func (p *Pool) worker(ctx context.Context, id int) {
 	log.Info("worker started")
 
 	for {
-		// One unit is held while waiting for work so a worker only dequeues
-		// when the capacity budget has room.
 		held, err := p.capacity.Acquire(ctx, 1)
 		if err != nil {
 			log.Info("worker shutting down")
@@ -377,8 +375,7 @@ func (p *Pool) processOne(ctx context.Context, sessionID string, held int, log *
 	}
 
 	if weight := p.weights.Of(t); weight > held {
-		// Give the slot back and wait for the full weight in one step, so two
-		// heavy sessions never each hold part of what the other needs.
+		// Trade the slot for the full weight in one step: holding it while waiting deadlocks two heavy sessions.
 		p.capacity.Release(held)
 		held, err = p.capacity.Acquire(ctx, weight)
 		if err != nil {
