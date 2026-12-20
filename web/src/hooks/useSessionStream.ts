@@ -4,6 +4,12 @@ import { connectToSessionStream } from "../lib/stream";
 import { useAuth } from "../context/AuthContext";
 import type { StreamEvent, SessionStatus } from "../types";
 
+const STATUS_EVENTS = new Set([
+  "clone_started",
+  "cli_started",
+  "review_started",
+]);
+
 interface StreamState {
   events: StreamEvent[];
   connected: boolean;
@@ -41,6 +47,11 @@ export function useSessionStream(sessionId: string | undefined) {
           ...prev,
           events: [...prev.events, event],
         }));
+        if (STATUS_EVENTS.has(event.event)) {
+          void queryClient.invalidateQueries({
+            queryKey: ["session", sessionId],
+          });
+        }
       },
       onDone: (data) => {
         setState((prev) => ({
@@ -52,6 +63,7 @@ export function useSessionStream(sessionId: string | undefined) {
         void queryClient.invalidateQueries({
           queryKey: ["session", sessionId],
         });
+        void queryClient.invalidateQueries({ queryKey: ["sessions"] });
       },
       onError: (err) => {
         setState((prev) => ({

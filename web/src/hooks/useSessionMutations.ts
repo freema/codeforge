@@ -4,9 +4,11 @@ import type { CreateSessionRequest } from "../types";
 
 export function useCreateSession() {
   const api = useApi();
+  const qc = useQueryClient();
 
   return useMutation({
     mutationFn: (req: CreateSessionRequest) => api.createSession(req),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["sessions"] }),
   });
 }
 
