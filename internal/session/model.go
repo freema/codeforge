@@ -25,6 +25,34 @@ const (
 	StatusCanceled            Status = "canceled"
 )
 
+// Priority selects the queue a session waits in. Interactive sessions are
+// always dequeued before background ones.
+type Priority string
+
+const (
+	PriorityInteractive Priority = "interactive"
+	PriorityBackground  Priority = "background"
+)
+
+// QueueName returns the unprefixed Redis list a session of priority p is
+// queued in. Interactive keeps the base name so queues written before
+// priorities existed are still consumed.
+func QueueName(base string, p Priority) string {
+	if p == PriorityBackground {
+		return base + ":background"
+	}
+	return base
+}
+
+// QuotaWait describes a session waiting to be retried after its CLI gave up
+// on a provider rate limit, overload or usage limit.
+type QuotaWait struct {
+	Reason        string    `json:"reason"`
+	Attempt       int       `json:"attempt"`
+	MaxAttempts   int       `json:"max_attempts,omitempty"`
+	NextAttemptAt time.Time `json:"next_attempt_at"`
+}
+
 // Session represents a code session in the system.
 type Session struct {
 	ID          string  `json:"id"`
@@ -77,6 +105,12 @@ type Session struct {
 	// Set server-side from the authenticated tenant, never from client input.
 	// See UsesOperatorCredentials.
 	TenantID string `json:"tenant_id,omitempty"`
+
+	Priority Priority `json:"priority,omitempty"`
+
+	// RetryAttempt counts transient-failure retries of the current iteration.
+	RetryAttempt    int        `json:"-"`
+	WaitingForQuota *QuotaWait `json:"waiting_for_quota,omitempty"`
 
 	// Observability
 	TraceID string `json:"trace_id,omitempty"`

@@ -625,7 +625,7 @@ func (e *Executor) completeSession(ctx context.Context, t *session.Session, resu
 		if t.Config.CLI != "" {
 			cli = t.Config.CLI
 		}
-		if _, err := e.sessionService.StartReviewAsync(ctx, t.ID, cli, ""); err != nil {
+		if _, err := e.sessionService.StartReviewAsyncAs(ctx, t.ID, cli, "", t.Priority); err != nil {
 			log.Error("auto-review: failed to start", "error", err)
 		}
 	}

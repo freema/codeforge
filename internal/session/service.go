@@ -99,6 +99,7 @@ func (s *Service) Create(ctx context.Context, req CreateSessionRequest) (*Sessio
 		Config:      req.Config,
 		Metadata:    req.Metadata,
 		TenantID:    req.TenantID,
+		Priority:    normalizePriority(req.Priority),
 		Iteration:   1,
 		CreatedAt:   time.Now().UTC(),
 	}
@@ -129,7 +130,7 @@ func (s *Service) Create(ctx context.Context, req CreateSessionRequest) (*Sessio
 
 	pipe := s.redis.Unwrap().Pipeline()
 	pipe.HSet(ctx, stateKey, fields)
-	pipe.RPush(ctx, s.redis.Key(s.queueName), t.ID)
+	pipe.RPush(ctx, s.queueKey(t.Priority), t.ID)
 	pipe.SAdd(ctx, s.redis.Key("sessions:index"), t.ID) // track session ID for listing
 	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, fmt.Errorf("creating session in redis: %w", err)
@@ -312,8 +313,15 @@ func (s *Service) SetResult(ctx context.Context, sessionID string, result string
 	return nil
 }
 
-// Instruct submits a follow-up instruction for an existing session.
+// Instruct submits a follow-up instruction for an existing session as
+// interactive work.
 func (s *Service) Instruct(ctx context.Context, sessionID string, prompt string) (*Session, error) {
+	return s.InstructAs(ctx, sessionID, prompt, PriorityInteractive)
+}
+
+// InstructAs submits a follow-up instruction queued with the given priority.
+func (s *Service) InstructAs(ctx context.Context, sessionID string, prompt string, priority Priority) (*Session, error) {
+	priority = normalizePriority(priority)
 	t, err := s.Get(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -351,19 +359,21 @@ func (s *Service) Instruct(ctx context.Context, sessionID string, prompt string)
 		"iteration":      newIteration,
 		"updated_at":     now.Format(time.RFC3339Nano),
 		"error":          "", // clear previous error
+		"priority":       string(priority),
 	})
 
 	// Remove TTL (session is active again)
 	pipe.Persist(ctx, stateKey)
 
 	// Re-enqueue for worker processing
-	pipe.RPush(ctx, s.redis.Key(s.queueName), sessionID)
+	pipe.RPush(ctx, s.queueKey(priority), sessionID)
 
 	if _, err := pipe.Exec(ctx); err != nil {
 		return nil, fmt.Errorf("instructing session: %w", err)
 	}
 
 	t.Status = StatusAwaitingInstruction
+	t.Priority = priority
 	t.CurrentPrompt = prompt
 	t.Iteration = newIteration
 	t.Error = ""
@@ -575,11 +585,18 @@ func sortByCreatedDesc(sessions []Summary) {
 	}
 }
 
-// StartReviewAsync enqueues a review for worker execution (non-blocking).
-// Uses Redis WATCH for atomic check-and-set to prevent double-enqueue races.
+// StartReviewAsync enqueues a review for worker execution (non-blocking) as
+// interactive work.
 func (s *Service) StartReviewAsync(ctx context.Context, sessionID, cli, model string) (*Session, error) {
+	return s.StartReviewAsyncAs(ctx, sessionID, cli, model, PriorityInteractive)
+}
+
+// StartReviewAsyncAs enqueues a review with the given priority.
+// Uses Redis WATCH for atomic check-and-set to prevent double-enqueue races.
+func (s *Service) StartReviewAsyncAs(ctx context.Context, sessionID, cli, model string, priority Priority) (*Session, error) {
+	priority = normalizePriority(priority)
 	stateKey := s.redis.Key("session", sessionID, "state")
-	queueKey := s.redis.Key(s.queueName)
+	queueKey := s.queueKey(priority)
 	now := time.Now().UTC()
 
 	err := s.redis.Unwrap().Watch(ctx, func(tx *redis.Tx) error {
@@ -609,6 +626,7 @@ func (s *Service) StartReviewAsync(ctx context.Context, sessionID, cli, model st
 				"review_cli":   cli,
 				"review_model": model,
 				"error":        "",
+				"priority":     string(priority),
 			})
 			pipe.Persist(ctx, stateKey)
 			pipe.RPush(ctx, queueKey, sessionID)
@@ -737,6 +755,9 @@ func (s *Service) sessionToHash(t *Session) map[string]interface{} {
 	if t.TraceID != "" {
 		fields["trace_id"] = t.TraceID
 	}
+	if t.Priority != "" {
+		fields["priority"] = string(t.Priority)
+	}
 	if t.ReviewCLI != "" {
 		fields["review_cli"] = t.ReviewCLI
 	}
@@ -774,6 +795,7 @@ func (s *Service) hashToSession(fields map[string]string) *Session {
 		Error:         fields["error"],
 		TenantID:      fields["tenant_id"],
 		TraceID:       fields["trace_id"],
+		Priority:      Priority(fields["priority"]),
 	}
 
 	if v := fields["iteration"]; v != "" {
@@ -782,6 +804,10 @@ func (s *Service) hashToSession(fields map[string]string) *Session {
 	if v := fields["pr_number"]; v != "" {
 		t.PRNumber, _ = strconv.Atoi(v)
 	}
+	if v := fields["retry_attempt"]; v != "" {
+		t.RetryAttempt, _ = strconv.Atoi(v)
+	}
+	t.WaitingForQuota = quotaWaitFromHash(fields, t.Status, t.RetryAttempt)
 
 	if v := fields["created_at"]; v != "" {
 		t.CreatedAt, _ = time.Parse(time.RFC3339Nano, v)
@@ -823,6 +849,9 @@ type CreateSessionRequest struct {
 	CallbackURL string            `json:"callback_url,omitempty" validate:"omitempty,url"`
 	Config      *Config           `json:"config,omitempty"`
 	Metadata    map[string]string `json:"metadata,omitempty"`
+	// Priority is set server-side by whoever creates the session (API and UI:
+	// interactive; schedules and webhooks: background). Empty = interactive.
+	Priority Priority `json:"-"`
 	// TenantID is set server-side (never decoded from client JSON) by the session
 	// handler when the request is authenticated as a subscription tenant.
 	TenantID string `json:"-"`
