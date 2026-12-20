@@ -38,6 +38,12 @@ type Pool struct {
 	activeCount    atomic.Int32
 	cancels        map[string]context.CancelCauseFunc
 	cancelsMu      sync.RWMutex
+
+	capacity      *capacity
+	weights       Weights
+	admission     AdmissionOptions
+	hostReader    HostReader
+	hostReadError sync.Once
 }
 
 // NewPool creates a new worker pool.
@@ -58,8 +64,112 @@ func NewPool(
 	}
 }
 
+// SchedulingOptions tune dequeue beyond the plain worker count. The zero
+// value keeps one capacity unit per worker, every session weighing 1 and no
+// admission check.
+type SchedulingOptions struct {
+	Capacity   int
+	Weights    Weights
+	Admission  AdmissionOptions
+	HostReader HostReader
+}
+
+// SetScheduling configures capacity, weights and admission. Call before Start.
+func (p *Pool) SetScheduling(opts SchedulingOptions) {
+	p.weights = opts.Weights
+	p.admission = opts.Admission
+	if p.admission.CheckInterval <= 0 {
+		p.admission.CheckInterval = 5 * time.Second
+	}
+	p.hostReader = opts.HostReader
+	if p.hostReader == nil && p.admission.Enabled {
+		p.hostReader = NewProcHostReader()
+	}
+	if opts.Capacity > 0 {
+		p.capacity = newCapacity(opts.Capacity)
+	}
+}
+
 func (p *Pool) queueKey() string {
-	return p.redis.Key(p.queueName)
+	return p.redis.Key(session.QueueName(p.queueName, session.PriorityInteractive))
+}
+
+func (p *Pool) backgroundQueueKey() string {
+	return p.redis.Key(session.QueueName(p.queueName, session.PriorityBackground))
+}
+
+func (p *Pool) queueKeyFor(priority session.Priority) string {
+	return p.redis.Key(session.QueueName(p.queueName, priority))
+}
+
+// dequeueOrder lists the queues in the order a worker polls them.
+func (p *Pool) dequeueOrder() []string {
+	return []string{p.queueKey(), p.backgroundQueueKey()}
+}
+
+// dequeue moves the next session into the processing list, interactive
+// before background. When both are empty it blocks briefly on the
+// interactive queue; a background session therefore waits at most one poll.
+func (p *Pool) dequeue(ctx context.Context) (string, error) {
+	rdb := p.redis.Unwrap()
+	for _, key := range p.dequeueOrder() {
+		id, err := rdb.LMove(ctx, key, p.processingKey(), "LEFT", "RIGHT").Result()
+		if err == nil {
+			return id, nil
+		}
+		if !errors.Is(err, redis.Nil) {
+			return "", err
+		}
+	}
+	return rdb.BLMove(ctx, p.queueKey(), p.processingKey(), "LEFT", "RIGHT", dequeuePoll).Result()
+}
+
+const dequeuePoll = time.Second
+
+func (p *Pool) queuedCount(ctx context.Context) int64 {
+	var total int64
+	for _, key := range p.dequeueOrder() {
+		if n, err := p.redis.Unwrap().LLen(ctx, key).Result(); err == nil {
+			total += n
+		}
+	}
+	return total
+}
+
+// admitNext reports whether the host has room for another session. Read
+// errors count as no pressure and are logged once.
+func (p *Pool) admitNext(ctx context.Context, log *slog.Logger) bool {
+	if !p.admission.Enabled || p.hostReader == nil {
+		return true
+	}
+	stats, err := p.hostReader.Read()
+	if err != nil {
+		p.hostReadError.Do(func() {
+			log.Warn("admission: host stats unavailable, admitting without checks", "error", err)
+		})
+		return true
+	}
+	ok, reason := admit(stats, p.admission)
+	if ok {
+		return true
+	}
+	if p.queuedCount(ctx) > 0 {
+		metrics.AdmissionDeferred.WithLabelValues(reason).Inc()
+		log.Debug("admission: deferring dequeue", "reason", reason,
+			"load1", stats.Load1, "cpus", stats.CPUs, "mem_available_mb", stats.MemAvailableMB)
+	}
+	return false
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
 }
 
 func (p *Pool) processingKey() string {
@@ -70,7 +180,12 @@ func (p *Pool) processingKey() string {
 func (p *Pool) Start(ctx context.Context) {
 	ctx, p.cancel = context.WithCancel(ctx)
 
-	slog.Info("starting worker pool", "concurrency", p.concurrency, "queue", p.queueName)
+	if p.capacity == nil {
+		p.capacity = newCapacity(p.concurrency)
+	}
+
+	slog.Info("starting worker pool", "concurrency", p.concurrency, "queue", p.queueName,
+		"capacity", p.capacity.total, "admission", p.admission.Enabled)
 
 	p.recoverProcessing(ctx)
 
@@ -133,10 +248,10 @@ func (p *Pool) recoverOne(ctx context.Context, sessionID string) {
 		return
 	}
 
-	// Move back to the FRONT of the queue so interrupted work resumes first.
+	// Move back to the FRONT of its queue so interrupted work resumes first.
 	pipe := p.redis.Unwrap().Pipeline()
 	pipe.LRem(ctx, p.processingKey(), 1, sessionID)
-	pipe.LPush(ctx, p.queueKey(), sessionID)
+	pipe.LPush(ctx, p.queueKeyFor(t.Priority), sessionID)
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Error("queue recovery: requeue failed", "error", err)
 		return
@@ -183,14 +298,29 @@ func (p *Pool) worker(ctx context.Context, id int) {
 	log := slog.With("worker", id)
 	log.Info("worker started")
 
-	queueKey := p.queueKey()
-	processingKey := p.processingKey()
-
 	for {
+		// One unit is held while waiting for work so a worker only dequeues
+		// when the capacity budget has room.
+		held, err := p.capacity.Acquire(ctx, 1)
+		if err != nil {
+			log.Info("worker shutting down")
+			return
+		}
+
+		if !p.admitNext(ctx, log) {
+			p.capacity.Release(held)
+			if !sleepCtx(ctx, p.admission.CheckInterval) {
+				log.Info("worker shutting down")
+				return
+			}
+			continue
+		}
+
 		// Atomically move the next session into the processing list so it
 		// survives a crash between dequeue and completion.
-		sessionID, err := p.redis.Unwrap().BLMove(ctx, queueKey, processingKey, "LEFT", "RIGHT", 5*time.Second).Result()
+		sessionID, err := p.dequeue(ctx)
 		if err != nil {
+			p.capacity.Release(held)
 			if errors.Is(err, redis.Nil) {
 				continue // timeout, try again
 			}
@@ -208,31 +338,44 @@ func (p *Pool) worker(ctx context.Context, id int) {
 		metrics.WorkersActive.Set(float64(p.activeCount.Load()))
 
 		// Update queue depth (approximate)
-		if qLen, err := p.redis.Unwrap().LLen(ctx, queueKey).Result(); err == nil {
-			metrics.QueueDepth.Set(float64(qLen))
-		}
+		metrics.QueueDepth.Set(float64(p.queuedCount(ctx)))
 
-		p.processOne(ctx, sessionID, log)
+		held = p.processOne(ctx, sessionID, held, log)
+		p.capacity.Release(held)
 
 		p.activeCount.Add(-1)
 		metrics.WorkersActive.Set(float64(p.activeCount.Load()))
 	}
 }
 
-func (p *Pool) processOne(ctx context.Context, sessionID string, log *slog.Logger) {
+// processOne runs one dequeued session. held is the capacity the worker
+// already took; the return value is what it holds afterwards and must release.
+func (p *Pool) processOne(ctx context.Context, sessionID string, held int, log *slog.Logger) int {
 	// Load session from Redis
 	t, err := p.sessionService.Get(ctx, sessionID)
 	if err != nil {
 		log.Warn("failed to load session, skipping", "session_id", sessionID, "error", err)
 		p.finishProcessing(sessionID, log)
-		return
+		return held
 	}
 
 	// Guard against stale/duplicate queue entries — only actionable states proceed
 	if !shouldProcess(t.Status) {
 		log.Warn("skipping stale queue entry", "session_id", sessionID, "status", t.Status)
 		p.finishProcessing(sessionID, log)
-		return
+		return held
+	}
+
+	if weight := p.weights.Of(t); weight > held {
+		// Give the slot back and wait for the full weight in one step, so two
+		// heavy sessions never each hold part of what the other needs.
+		p.capacity.Release(held)
+		held, err = p.capacity.Acquire(ctx, weight)
+		if err != nil {
+			log.Info("shutdown while waiting for capacity, leaving in processing list", "session_id", sessionID)
+			return 0
+		}
+		log.Info("session acquired capacity", "session_id", sessionID, "weight", held)
 	}
 
 	// Session-specific context, cancellable with a cause so the executor can
@@ -254,9 +397,10 @@ func (p *Pool) processOne(ctx context.Context, sessionID string, log *slog.Logge
 		// Shutdown interrupted this session: keep the processing-list entry so
 		// the next start requeues it (the executor has reset it to pending).
 		log.Info("session interrupted by shutdown, leaving in processing list", "session_id", sessionID)
-		return
+		return held
 	}
 	p.finishProcessing(sessionID, log)
+	return held
 }
 
 // finishProcessing acknowledges a dequeued session by removing it from the

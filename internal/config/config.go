@@ -62,19 +62,58 @@ type RedisConfig struct {
 }
 
 type WorkersConfig struct {
-	Concurrency int    `koanf:"concurrency"`
-	QueueName   string `koanf:"queue_name"`
+	Concurrency int             `koanf:"concurrency"`
+	QueueName   string          `koanf:"queue_name"`
+	Capacity    int             `koanf:"capacity"`
+	Weights     WeightsConfig   `koanf:"weights"`
+	Admission   AdmissionConfig `koanf:"admission"`
+}
+
+// EffectiveCapacity is the weighted capacity budget: Capacity when set,
+// otherwise one unit per worker.
+func (w WorkersConfig) EffectiveCapacity() int {
+	if w.Capacity > 0 {
+		return w.Capacity
+	}
+	return w.Concurrency
+}
+
+// WeightsConfig assigns capacity units to sessions. A session costs the
+// highest weight among its session type and its tools; anything unlisted
+// costs 1.
+type WeightsConfig struct {
+	SessionTypes map[string]int `koanf:"session_types"`
+	Tools        map[string]int `koanf:"tools"`
+}
+
+// AdmissionConfig holds the host-pressure thresholds checked before a worker
+// takes the next session. A zero threshold is not checked.
+type AdmissionConfig struct {
+	Enabled              bool    `koanf:"enabled"`
+	MaxLoadPerCPU        float64 `koanf:"max_load_per_cpu"`
+	MinMemAvailableMB    int     `koanf:"min_mem_available_mb"`
+	CheckIntervalSeconds int     `koanf:"check_interval_seconds"`
+}
+
+// TransientRetryConfig controls how sessions whose CLI gave up on a provider
+// rate limit, overload or usage limit are retried. MaxAttempts 0 disables it.
+type TransientRetryConfig struct {
+	MaxAttempts      int  `koanf:"max_attempts"`
+	BaseDelaySeconds int  `koanf:"base_delay_seconds"`
+	MaxDelaySeconds  int  `koanf:"max_delay_seconds"`
+	PauseSameKey     bool `koanf:"pause_same_key"`
 }
 
 type SessionsConfig struct {
-	DefaultTimeout          int    `koanf:"default_timeout"`
-	MaxTimeout              int    `koanf:"max_timeout"`
-	WorkspaceTTL            int    `koanf:"workspace_ttl"`
-	WorkspaceBase           string `koanf:"workspace_base"`
-	StateTTL                int    `koanf:"state_ttl"`
-	ResultTTL               int    `koanf:"result_ttl"`
-	DiskWarningThresholdGB  int    `koanf:"disk_warning_threshold_gb"`
-	DiskCriticalThresholdGB int    `koanf:"disk_critical_threshold_gb"`
+	DefaultTimeout          int                  `koanf:"default_timeout"`
+	MaxTimeout              int                  `koanf:"max_timeout"`
+	WorkspaceTTL            int                  `koanf:"workspace_ttl"`
+	WorkspaceBase           string               `koanf:"workspace_base"`
+	StateTTL                int                  `koanf:"state_ttl"`
+	ResultTTL               int                  `koanf:"result_ttl"`
+	DiskWarningThresholdGB  int                  `koanf:"disk_warning_threshold_gb"`
+	DiskCriticalThresholdGB int                  `koanf:"disk_critical_threshold_gb"`
+	TransientRetry          TransientRetryConfig `koanf:"transient_retry"`
 }
 
 type CLIConfig struct {
@@ -172,6 +211,9 @@ func Defaults() *Config {
 		Workers: WorkersConfig{
 			Concurrency: 3,
 			QueueName:   "queue:sessions",
+			Admission: AdmissionConfig{
+				CheckIntervalSeconds: 5,
+			},
 		},
 		Sessions: SessionsConfig{
 			DefaultTimeout:          300,
@@ -182,6 +224,11 @@ func Defaults() *Config {
 			ResultTTL:               604800,
 			DiskWarningThresholdGB:  10,
 			DiskCriticalThresholdGB: 20,
+			TransientRetry: TransientRetryConfig{
+				BaseDelaySeconds: 60,
+				MaxDelaySeconds:  3600,
+				PauseSameKey:     true,
+			},
 		},
 		CLI: CLIConfig{
 			Default: "claude-code",
