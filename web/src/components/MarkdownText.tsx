@@ -7,16 +7,20 @@ import type { ReactNode } from "react";
 export default function MarkdownText({
   text,
   className = "",
+  size = "xs",
 }: {
   text: string;
   className?: string;
+  size?: "xs" | "sm";
 }) {
   const blocks = parseBlocks(text);
 
   return (
-    <div className={`space-y-2 ${className}`}>
+    <div
+      className={`${size === "sm" ? "space-y-3" : "space-y-2"} ${className}`}
+    >
       {blocks.map((block, i) => (
-        <Block key={i} block={block} />
+        <Block key={i} block={block} size={size} />
       ))}
     </div>
   );
@@ -109,12 +113,30 @@ function parseBlocks(text: string): BlockNode[] {
 
 // ─── Block rendering ─────────────────────────────────────────────────
 
-function Block({ block }: { block: BlockNode }) {
+const SIZES = {
+  xs: {
+    body: "text-xs leading-relaxed text-fg-2",
+    h1: "text-sm font-semibold text-fg",
+    h2: "text-xs font-semibold text-fg",
+    h3: "text-xs font-semibold text-fg-2",
+    code: "text-[11px]",
+  },
+  sm: {
+    body: "text-sm leading-relaxed text-fg",
+    h1: "text-base font-semibold text-fg",
+    h2: "text-sm font-semibold text-fg",
+    h3: "text-sm font-semibold text-fg-2",
+    code: "text-xs",
+  },
+};
+
+function Block({ block, size }: { block: BlockNode; size: "xs" | "sm" }) {
+  const t = SIZES[size];
   switch (block.type) {
     case "code":
       return (
         <pre className="overflow-x-auto rounded-md border border-edge bg-surface-alt p-3">
-          <code className="font-mono text-[11px] leading-relaxed text-fg-2">
+          <code className={`font-mono leading-relaxed text-fg-2 ${t.code}`}>
             {block.content}
           </code>
         </pre>
@@ -122,32 +144,19 @@ function Block({ block }: { block: BlockNode }) {
 
     case "heading":
       if (block.level === 1)
-        return (
-          <h3 className="text-sm font-semibold text-fg">
-            {renderInline(block.content)}
-          </h3>
-        );
+        return <h3 className={t.h1}>{renderInline(block.content)}</h3>;
       if (block.level === 2)
-        return (
-          <h4 className="text-xs font-semibold text-fg">
-            {renderInline(block.content)}
-          </h4>
-        );
-      return (
-        <h5 className="text-xs font-semibold text-fg-2">
-          {renderInline(block.content)}
-        </h5>
-      );
+        return <h4 className={t.h2}>{renderInline(block.content)}</h4>;
+      return <h5 className={t.h3}>{renderInline(block.content)}</h5>;
 
     case "list":
       return (
         <ul className="space-y-1 pl-1">
           {block.items.map((item, j) => (
-            <li
-              key={j}
-              className="flex gap-2 text-xs leading-relaxed text-fg-2"
-            >
-              <span className="mt-1 shrink-0 text-fg-4">-</span>
+            <li key={j} className={`flex gap-2 ${t.body}`}>
+              <span className="shrink-0 text-fg-4">
+                {size === "sm" ? "•" : "-"}
+              </span>
               <span>{renderInline(item)}</span>
             </li>
           ))}
@@ -155,11 +164,7 @@ function Block({ block }: { block: BlockNode }) {
       );
 
     case "paragraph":
-      return (
-        <p className="text-xs leading-relaxed text-fg-2">
-          {renderInline(block.content)}
-        </p>
-      );
+      return <p className={t.body}>{renderInline(block.content)}</p>;
   }
 }
 
