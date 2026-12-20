@@ -49,13 +49,15 @@ var (
 	}
 
 	// cliEnvAllowPrefixes cover the provider CLIs' own configuration namespaces
-	// (API keys, base URLs, model overrides) plus locale and XDG paths.
+	// (API keys, base URLs, model overrides), the browser settings the playwright
+	// MCP server reads, plus locale and XDG paths.
 	cliEnvAllowPrefixes = []string{
 		"ANTHROPIC_",
 		"CLAUDE_",
 		"OPENAI_",
 		"CODEX_",
 		"CURSOR_",
+		"PLAYWRIGHT_",
 		"LC_",
 		"XDG_",
 	}

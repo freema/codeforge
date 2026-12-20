@@ -101,6 +101,11 @@ tasks:
     cmds:
       - "{{.DC_E2E}} run --rm -e CODEFORGE_TEST_URL=http://app:8080 -e CODEFORGE_TEST_TOKEN=dev-token app go test -tags integration -v -count=1 -timeout 300s ./tests/e2e/..."
 
+  build:browser:
+    desc: Build the browser image (Chromium + @playwright/mcp for the playwright tool)
+    cmds:
+      - docker build -f deployments/Dockerfile --target browser -t {{.IMAGE_NAME}}-browser:{{.IMAGE_TAG}} .
+
   build:action:
     desc: Build CI Action Docker image
     cmds:

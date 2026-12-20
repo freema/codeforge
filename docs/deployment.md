@@ -81,6 +81,54 @@ volumes:
 docker pull ghcr.io/freema/codeforge:v0.1.0
 ```
 
+### Browser image (playwright tool)
+
+The default image has no browser, so the built-in `playwright` tool fails there
+when it first opens a page. Use `ghcr.io/freema/codeforge-browser` instead:
+the same image plus Alpine's Chromium and a preinstalled `@playwright/mcp`.
+It is about 870 MB larger, which is why it is opt-in.
+
+```bash
+cd deployments
+docker compose -f docker-compose.production.yaml -f docker-compose.browser.yaml up -d
+```
+
+Build it locally with `task build:browser` (or
+`docker build -f deployments/Dockerfile --target browser .`). A plain
+`docker build` still produces the default image.
+
+How it works:
+
+- Playwright's bundled browsers are built for glibc and do not run on Alpine,
+  so the image installs Alpine's `chromium` package and points
+  `@playwright/mcp` at it with `PLAYWRIGHT_MCP_EXECUTABLE_PATH`. The pinned
+  `@playwright/mcp` version is the `PLAYWRIGHT_MCP_VERSION` build arg;
+  Chromium follows the Alpine release of `node:22-alpine`.
+- `npx` asks the npm registry even for a package that is installed
+  globally. When a stdio tool's package is installed globally in the image,
+  CodeForge starts its executable directly instead of `npx -y <package>`, so
+  the playwright tool works without registry egress. In the default image the
+  tool still goes through `npx`.
+- The browser settings are environment variables baked into the image
+  (`PLAYWRIGHT_MCP_HEADLESS=true`, `PLAYWRIGHT_MCP_ISOLATED=true` so parallel
+  sessions do not fight over one profile, `PLAYWRIGHT_MCP_OUTPUT_DIR=/tmp/playwright-mcp`
+  so snapshots and screenshots do not land in the session's repository).
+  `PLAYWRIGHT_*` variables pass the CLI environment allowlist, so any other
+  [`@playwright/mcp` option](https://github.com/microsoft/playwright-mcp#configuration)
+  can be set on the container the same way.
+
+**Sandbox trade-off.** The image sets `PLAYWRIGHT_MCP_SANDBOX=false`, which
+launches Chromium with `--no-sandbox`. Chromium's sandbox needs unprivileged
+user namespaces, which Docker's default seccomp profile does not allow, and
+Chromium does not start with the sandbox on there. Without it, a compromised
+renderer runs with the rights of the `codeforge` user inside the container. That
+is the same boundary the AI CLI already has (see
+[Isolation and untrusted code](#isolation-and-untrusted-code)), so it adds no
+new privilege, but do not point sessions at pages you would not let that user
+run code from. If your host and runtime allow unprivileged user namespaces in
+the container, try `PLAYWRIGHT_MCP_SANDBOX=true` and check that a session can
+still open a page; on Docker Desktop it fails even with `seccomp=unconfined`.
+
 ## Kubernetes
 
 ### Deployment

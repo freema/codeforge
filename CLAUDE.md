@@ -34,6 +34,7 @@ task logs             # Tail all logs
 task shell            # Open shell in container
 task redis:cli        # Open redis-cli
 task mod:tidy         # Run go mod tidy
+task build:browser    # Build browser image (Chromium + @playwright/mcp)
 task build:action     # Build CI Action Docker image
 task ui:lint          # Run ESLint on UI
 task ui:typecheck     # Run TypeScript type checking

@@ -53,7 +53,7 @@ CodeForge is a backend orchestrator for AI-powered code work over git repositori
 docker pull ghcr.io/freema/codeforge:latest
 ```
 
-A ready-to-use compose file is at [`deployments/docker-compose.production.yaml`](deployments/docker-compose.production.yaml). For development:
+A ready-to-use compose file is at [`deployments/docker-compose.production.yaml`](deployments/docker-compose.production.yaml). Sessions that use the `playwright` tool need `ghcr.io/freema/codeforge-browser` instead, which adds Chromium ([Deployment](docs/deployment.md#browser-image-playwright-tool)). For development:
 
 ```bash
 # Requires Docker + Task runner (https://taskfile.dev)

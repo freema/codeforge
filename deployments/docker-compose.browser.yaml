@@ -1,0 +1,19 @@
+# CodeForge — browser image override for the playwright tool
+#
+# Usage (on top of the production file):
+#   docker compose -f docker-compose.production.yaml -f docker-compose.browser.yaml up -d
+#
+# ghcr.io/freema/codeforge-browser is the default image plus Chromium and a
+# preinstalled @playwright/mcp. Defaults baked into the image:
+#   PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium-browser
+#   PLAYWRIGHT_MCP_HEADLESS=true
+#   PLAYWRIGHT_MCP_SANDBOX=false
+#   PLAYWRIGHT_MCP_ISOLATED=true
+#   PLAYWRIGHT_MCP_OUTPUT_DIR=/tmp/playwright-mcp
+# Any PLAYWRIGHT_* variable set here reaches the session's MCP server.
+
+services:
+  codeforge:
+    image: ghcr.io/freema/codeforge-browser:latest
+    environment:
+      PLAYWRIGHT_MCP_VIEWPORT_SIZE: ${PLAYWRIGHT_MCP_VIEWPORT_SIZE:-1280x720}
