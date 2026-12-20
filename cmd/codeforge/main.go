@@ -220,6 +220,13 @@ func run() error {
 		},
 	)
 
+	executor.SetTransientRetry(worker.RetryPolicy{
+		MaxAttempts:  cfg.Sessions.TransientRetry.MaxAttempts,
+		BaseDelay:    time.Duration(cfg.Sessions.TransientRetry.BaseDelaySeconds) * time.Second,
+		MaxDelay:     time.Duration(cfg.Sessions.TransientRetry.MaxDelaySeconds) * time.Second,
+		PauseSameKey: cfg.Sessions.TransientRetry.PauseSameKey,
+	}, worker.NewDelayedQueue(rdb, cfg.Workers.QueueName))
+
 	// Initialize worker pool
 	pool := worker.NewPool(
 		rdb,
@@ -228,6 +235,19 @@ func run() error {
 		cfg.Workers.QueueName,
 		cfg.Workers.Concurrency,
 	)
+	pool.SetScheduling(worker.SchedulingOptions{
+		Capacity: cfg.Workers.EffectiveCapacity(),
+		Weights: worker.Weights{
+			SessionTypes: cfg.Workers.Weights.SessionTypes,
+			Tools:        cfg.Workers.Weights.Tools,
+		},
+		Admission: worker.AdmissionOptions{
+			Enabled:           cfg.Workers.Admission.Enabled,
+			MaxLoadPerCPU:     cfg.Workers.Admission.MaxLoadPerCPU,
+			MinMemAvailableMB: int64(cfg.Workers.Admission.MinMemAvailableMB),
+			CheckInterval:     time.Duration(cfg.Workers.Admission.CheckIntervalSeconds) * time.Second,
+		},
+	})
 
 	// Initialize AI helper client (for PR metadata, commit messages)
 	aiClient := ai.NewClientFromRegistry(context.Background(), keyResolver)

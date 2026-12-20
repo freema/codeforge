@@ -2621,6 +2621,16 @@ components:
         trace_id:
           type: string
           description: OpenTelemetry trace ID for distributed tracing
+        priority:
+          type: string
+          enum: [interactive, background]
+          description: >
+            Queue the session waits in, set by whoever created it. API/UI work
+            is interactive; cron schedules and webhook-triggered work are
+            background. Interactive sessions are always started first.
+            Absent on sessions created before priorities existed (interactive).
+        waiting_for_quota:
+          $ref: "#/components/schemas/QuotaWait"
         created_at:
           type: string
           format: date-time
@@ -2628,6 +2638,25 @@ components:
           type: string
           format: date-time
         finished_at:
+          type: string
+          format: date-time
+
+    QuotaWait:
+      type: object
+      description: >
+        Present while a pending session waits to be retried because its CLI
+        gave up on a provider limit (sessions.transient_retry), or because
+        another session on the same AI key is waiting one out.
+      properties:
+        reason:
+          type: string
+          enum: [rate_limited, overloaded, usage_limit, key_backoff]
+        attempt:
+          type: integer
+          description: Retry attempt the next run will be (0 for key_backoff before any failure of its own)
+        max_attempts:
+          type: integer
+        next_attempt_at:
           type: string
           format: date-time
 

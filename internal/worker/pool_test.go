@@ -3,6 +3,7 @@ package worker
 import (
 	"testing"
 
+	"github.com/freema/codeforge/internal/redisclient"
 	"github.com/freema/codeforge/internal/session"
 )
 
@@ -29,5 +30,31 @@ func TestShouldProcess(t *testing.T) {
 				t.Errorf("shouldProcess(%s) = %v, want %v", tt.status, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDequeueOrder(t *testing.T) {
+	rdb, err := redisclient.New("redis://localhost:6379", "codeforge:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rdb.Close() }()
+	p := NewPool(rdb, nil, nil, "queue:sessions", 1)
+
+	want := []string{"codeforge:queue:sessions", "codeforge:queue:sessions:background"}
+	got := p.dequeueOrder()
+	if len(got) != len(want) {
+		t.Fatalf("dequeueOrder() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("dequeueOrder()[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if k := p.queueKeyFor(session.PriorityBackground); k != want[1] {
+		t.Errorf("queueKeyFor(background) = %q, want %q", k, want[1])
+	}
+	if k := p.queueKeyFor(""); k != want[0] {
+		t.Errorf("queueKeyFor(\"\") = %q, want %q", k, want[0])
 	}
 }

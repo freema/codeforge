@@ -36,8 +36,19 @@ Set `CODEFORGE_CONFIG` to specify a YAML config file path, or use environment va
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CODEFORGE_WORKERS__CONCURRENCY` | `3` | Number of worker goroutines |
-| `CODEFORGE_WORKERS__QUEUE_NAME` | `queue:sessions` | Redis queue name |
+| `CODEFORGE_WORKERS__CONCURRENCY` | `3` | Number of worker goroutines (upper bound on sessions running at once) |
+| `CODEFORGE_WORKERS__QUEUE_NAME` | `queue:sessions` | Redis queue name (interactive queue; background sessions use `<name>:background`) |
+| `CODEFORGE_WORKERS__CAPACITY` | `0` | Weighted capacity budget; `0` = one unit per worker (same as `concurrency`) |
+| `CODEFORGE_WORKERS__ADMISSION__ENABLED` | `false` | Check host pressure before taking the next session |
+| `CODEFORGE_WORKERS__ADMISSION__MAX_LOAD_PER_CPU` | `0` | Defer dequeue while 1-minute load per CPU is above this (`0` = not checked) |
+| `CODEFORGE_WORKERS__ADMISSION__MIN_MEM_AVAILABLE_MB` | `0` | Defer dequeue while available memory is below this many MB (`0` = not checked) |
+| `CODEFORGE_WORKERS__ADMISSION__CHECK_INTERVAL_SECONDS` | `5` | How long a worker waits before checking pressure again |
+
+Session weights are a map, so set them in YAML (`workers.weights.session_types` and `workers.weights.tools`, see below). A session costs the highest weight among its session type, its tools and its MCP servers; anything not listed costs 1. With the defaults (no weights, capacity = concurrency) scheduling is the same as a plain worker count.
+
+**Priorities.** Sessions created through the API or UI, follow-up instructions and reviews started by a person, and a schedule's "run now" are *interactive*. Cron-fired schedules and everything triggered by a GitHub/GitLab webhook are *background*. Workers always take interactive sessions first; a background session starts as soon as no interactive one is waiting.
+
+**Admission.** With `workers.admission.enabled`, a worker reads `/proc/loadavg` and `MemAvailable` from `/proc/meminfo` before each dequeue. Inside a cgroup v2 container it narrows them to the container's limits: CPUs to `cpu.max` (quota / period) and available memory to `memory.max` minus the working set (`memory.current` without inactive page cache). While a threshold is exceeded, queued sessions stay `pending` and start once pressure drops; nothing fails. Where the files cannot be read (e.g. not Linux) admission logs one warning and lets sessions through.
 
 ### Sessions
 
@@ -51,6 +62,12 @@ Set `CODEFORGE_CONFIG` to specify a YAML config file path, or use environment va
 | `CODEFORGE_SESSIONS__RESULT_TTL` | `604800` | Session result TTL (seconds) |
 | `CODEFORGE_SESSIONS__DISK_WARNING_THRESHOLD_GB` | `10` | Disk usage warning threshold (GB) |
 | `CODEFORGE_SESSIONS__DISK_CRITICAL_THRESHOLD_GB` | `20` | Disk usage critical threshold (GB) |
+| `CODEFORGE_SESSIONS__TRANSIENT_RETRY__MAX_ATTEMPTS` | `0` | Retries after the CLI gives up on a provider rate limit, overload or usage limit (`0` = off, such runs fail as before) |
+| `CODEFORGE_SESSIONS__TRANSIENT_RETRY__BASE_DELAY_SECONDS` | `60` | First backoff delay when the CLI reports no reset time; doubles per attempt, with jitter |
+| `CODEFORGE_SESSIONS__TRANSIENT_RETRY__MAX_DELAY_SECONDS` | `3600` | Upper bound for one wait, also for an advertised reset time |
+| `CODEFORGE_SESSIONS__TRANSIENT_RETRY__PAUSE_SAME_KEY` | `true` | While a session waits out a limit, hold back other sessions on the same AI key until then |
+
+**Transient retries.** Claude Code retries short API errors itself. When it gives up on a rate limit (`rate_limit_error`, HTTP 429), overload (`overloaded_error`, HTTP 529) or a usage limit, CodeForge puts the session back to `pending` instead of failing it. It waits until the reset time the CLI reported (usage limits) or an exponential backoff with jitter (`base_delay_seconds · 2^(attempt-1)`, between half and the full value, capped at `max_delay_seconds`), then resumes the same conversation in the same workspace (`claude --resume`). The session's API response shows `waiting_for_quota` with the reason, attempt and `next_attempt_at` while it waits. After `max_attempts` retries the session fails with an error that names the limit. Retries send no failure notification, webhook callback or schedule failure; only the final outcome does. Classification exists for Claude Code; Codex and Cursor runs fail as before.
 
 ### CLI
 
@@ -230,11 +247,27 @@ encryption:
 
 workers:
   concurrency: 3
+  capacity: 3              # weighted budget; omit or 0 = concurrency
+  weights:
+    session_types:         # unlisted types weigh 1
+      pr_review: 1
+    tools:                 # tool or MCP server name -> weight
+      playwright: 2        # a browser session takes 2 units
+  admission:
+    enabled: false
+    max_load_per_cpu: 1.5
+    min_mem_available_mb: 1024
+    check_interval_seconds: 5
 
 sessions:
   default_timeout: 300
   max_timeout: 1800
   workspace_base: "/data/workspaces"
+  transient_retry:
+    max_attempts: 0        # 0 = off
+    base_delay_seconds: 60
+    max_delay_seconds: 3600
+    pause_same_key: true
 
 cli:
   default: "claude-code"

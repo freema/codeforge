@@ -380,6 +380,7 @@ func (h *WebhookReceiverHandler) handleGitHubPR(w http.ResponseWriter, r *http.R
 	}
 
 	req := session.CreateSessionRequest{
+		Priority:    session.PriorityBackground,
 		RepoURL:     repoURL,
 		ProviderKey: keyName,
 		Prompt:      fmt.Sprintf("Review pull request #%d", prNumber),
@@ -489,7 +490,7 @@ func (h *WebhookReceiverHandler) handleGitHubComment(w http.ResponseWriter, r *h
 		existing, _ := h.sessionService.FindByPR(r.Context(), repoURL, prNumber)
 		if existing != nil {
 			// Start review on existing session
-			t, err := h.sessionService.StartReviewAsync(r.Context(), existing.ID, cli, model)
+			t, err := h.sessionService.StartReviewAsyncAs(r.Context(), existing.ID, cli, model, session.PriorityBackground)
 			if err != nil {
 				log.Error("github webhook: failed to start review", "task_id", existing.ID, "error", err)
 				writeError(w, http.StatusInternalServerError, "failed to start review")
@@ -503,6 +504,7 @@ func (h *WebhookReceiverHandler) handleGitHubComment(w http.ResponseWriter, r *h
 		}
 		// No existing session — create fresh pr_review
 		req := session.CreateSessionRequest{
+			Priority:    session.PriorityBackground,
 			RepoURL:     repoURL,
 			ProviderKey: keyName,
 			Prompt:      fmt.Sprintf("Review pull request #%d", prNumber),
@@ -548,7 +550,7 @@ func (h *WebhookReceiverHandler) handleGitHubComment(w http.ResponseWriter, r *h
 			log.Warn("github webhook: failed to persist config update", "error", err)
 		}
 
-		t, err := h.sessionService.Instruct(r.Context(), existing.ID, prompt)
+		t, err := h.sessionService.InstructAs(r.Context(), existing.ID, prompt, session.PriorityBackground)
 		if err != nil {
 			log.Error("github webhook: failed to instruct fix", "task_id", existing.ID, "error", err)
 			writeError(w, http.StatusInternalServerError, "failed to start fix")
@@ -670,6 +672,7 @@ func (h *WebhookReceiverHandler) handleGitLabMR(w http.ResponseWriter, r *http.R
 	}
 
 	req := session.CreateSessionRequest{
+		Priority:    session.PriorityBackground,
 		RepoURL:     repoURL,
 		ProviderKey: keyName,
 		Prompt:      fmt.Sprintf("Review merge request !%d: %s", mrIID, event.ObjectAttributes.Title),
@@ -792,7 +795,7 @@ func (h *WebhookReceiverHandler) handleGitLabNote(w http.ResponseWriter, r *http
 	case "review":
 		existing, _ := h.sessionService.FindByPR(r.Context(), repoURL, mrIID)
 		if existing != nil {
-			t, err := h.sessionService.StartReviewAsync(r.Context(), existing.ID, cli, model)
+			t, err := h.sessionService.StartReviewAsyncAs(r.Context(), existing.ID, cli, model, session.PriorityBackground)
 			if err != nil {
 				log.Error("gitlab webhook: failed to start review", "task_id", existing.ID, "error", err)
 				writeError(w, http.StatusInternalServerError, "failed to start review")
@@ -805,6 +808,7 @@ func (h *WebhookReceiverHandler) handleGitLabNote(w http.ResponseWriter, r *http
 			return
 		}
 		req := session.CreateSessionRequest{
+			Priority:    session.PriorityBackground,
 			RepoURL:     repoURL,
 			ProviderKey: keyName,
 			Prompt:      fmt.Sprintf("Review merge request !%d", mrIID),
@@ -851,7 +855,7 @@ func (h *WebhookReceiverHandler) handleGitLabNote(w http.ResponseWriter, r *http
 			log.Warn("gitlab webhook: failed to persist config update", "error", err)
 		}
 
-		t, err := h.sessionService.Instruct(r.Context(), existing.ID, prompt)
+		t, err := h.sessionService.InstructAs(r.Context(), existing.ID, prompt, session.PriorityBackground)
 		if err != nil {
 			log.Error("gitlab webhook: failed to instruct fix", "task_id", existing.ID, "error", err)
 			writeError(w, http.StatusInternalServerError, "failed to start fix")

@@ -165,6 +165,10 @@ func (s *Scheduler) Fire(ctx context.Context, sch *Schedule, now time.Time, trig
 	}
 	req.Metadata["schedule_id"] = sch.ID
 	req.Metadata["schedule_name"] = sch.Name
+	req.Priority = session.PriorityBackground
+	if trigger == TriggerManual {
+		req.Priority = session.PriorityInteractive
+	}
 
 	t, err := s.creator.Create(ctx, *req)
 	if err != nil {
