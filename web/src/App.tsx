@@ -5,6 +5,7 @@ import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import SessionList from "./pages/SessionList";
 import NewSession from "./pages/NewSession";
+import NewChat from "./pages/NewChat";
 import SessionDetail from "./pages/SessionDetail";
 import Blueprints from "./pages/Blueprints";
 import BlueprintCreate from "./pages/BlueprintCreate";
@@ -22,7 +23,8 @@ export default function App() {
         <Route element={<AppLayout />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/sessions" element={<SessionList />} />
-          <Route path="/sessions/new" element={<NewSession />} />
+          <Route path="/sessions/new" element={<NewChat />} />
+          <Route path="/sessions/new/advanced" element={<NewSession />} />
           <Route path="/sessions/:id" element={<SessionDetail />} />
           <Route path="/blueprints" element={<Blueprints />} />
           <Route path="/blueprints/new" element={<BlueprintCreate />} />
