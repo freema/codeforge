@@ -88,6 +88,8 @@ type Executor struct {
 	usageLogger    UsageLogger      // optional, nil = no per-tenant usage tracking
 	notifier       SessionNotifier  // optional, nil = notifications disabled
 	scheduleRec    ScheduleRecorder // optional, nil = no schedule outcome feedback
+	retry          RetryPolicy
+	retrySched     RetryScheduler // optional, nil = transient failures are not retried
 	cfg            ExecutorConfig
 }
 
@@ -107,6 +109,18 @@ func (e *Executor) SetUsageLogger(ul UsageLogger) {
 // Optional — when unset, no notifications are sent.
 func (e *Executor) SetNotifier(n SessionNotifier) {
 	e.notifier = n
+}
+
+// SetTransientRetry enables delayed retries of runs that failed on a provider
+// rate limit, overload or usage limit. Optional — when unset or with
+// MaxAttempts 0 such runs fail as any other error.
+func (e *Executor) SetTransientRetry(p RetryPolicy, s RetryScheduler) {
+	e.retry = p
+	e.retrySched = s
+}
+
+func (e *Executor) retryEnabled() bool {
+	return e.retrySched != nil && e.retry.enabled()
 }
 
 // SetScheduleRecorder wires schedule outcome feedback for schedule-fired
@@ -196,8 +210,18 @@ func (e *Executor) Execute(ctx context.Context, t *session.Session) {
 	// guards HTTP handlers) — recover, log, and fail the session instead.
 	defer e.recoverPanic(ctx, t, startTime, log)
 
+	if e.deferForPausedKey(ctx, t, log) {
+		return
+	}
+	if t.WaitingForQuota != nil {
+		if err := e.sessionService.ClearRetryWait(ctx, t.ID); err != nil {
+			log.Warn("failed to clear retry wait", "error", err)
+		}
+		t.WaitingForQuota = nil
+	}
+
 	// Emit user instruction for follow-up iterations so the UI shows what the user asked
-	if t.Iteration > 1 && t.CurrentPrompt != "" {
+	if t.Iteration > 1 && t.CurrentPrompt != "" && t.RetryAttempt == 0 {
 		e.emitOrLog(e.streamer.EmitSystem(ctx, t.ID, "user_instruction", map[string]string{
 			"prompt":    t.CurrentPrompt,
 			"iteration": fmt.Sprintf("%d", t.Iteration),
@@ -230,6 +254,9 @@ func (e *Executor) Execute(ctx context.Context, t *session.Session) {
 
 	// Phase 3: run CLI
 	result, err := e.runStep(sessionCtx, t, workDir, mcpConfigPath, freshClone, log)
+	if sessionCtx.Err() == nil && e.retryTransient(ctx, t, result, startTime, log) {
+		return
+	}
 	if err != nil {
 		// Timeout: complete gracefully with partial result instead of failing
 		if sessionCtx.Err() == context.DeadlineExceeded {
@@ -311,8 +338,15 @@ func (e *Executor) setupWorkspace(sessionCtx, parentCtx context.Context, t *sess
 		}
 	}
 
-	// First iteration: clone
-	if t.Iteration <= 1 {
+	// First iteration: clone, unless this is a retry of a run whose
+	// workspace (and the work done in it) is still there.
+	retryReuse := false
+	if t.Iteration <= 1 && t.RetryAttempt > 0 {
+		if _, err := os.Stat(workDir); err == nil {
+			retryReuse = true
+		}
+	}
+	if t.Iteration <= 1 && !retryReuse {
 		if err := e.cloneStep(sessionCtx, t, workDir, log); err != nil {
 			e.terminateOnError(parentCtx, t, fmt.Sprintf("clone failed: %v", err), startTime, log)
 			return "", false, err
@@ -584,6 +618,14 @@ func (e *Executor) completeSession(ctx context.Context, t *session.Session, resu
 		return
 	}
 	metrics.TasksTotal.WithLabelValues(string(session.StatusCompleted)).Inc()
+
+	if t.RetryAttempt > 0 {
+		if err := e.sessionService.ResetRetry(ctx, t.ID); err != nil {
+			log.Warn("failed to reset retry state", "error", err)
+		}
+		t.RetryAttempt = 0
+		t.RetryCLISessionID = ""
+	}
 
 	// Save iteration record
 	now := time.Now().UTC()
@@ -1013,17 +1055,24 @@ func (e *Executor) runStep(ctx context.Context, t *session.Session, workDir stri
 	// Native multi-turn: resume the CLI's own conversation when possible,
 	// passing only the new user instruction. Otherwise rebuild the full
 	// conversation context into the prompt (legacy behavior).
-	resume := shouldResumeSession(resolvedCLI, t.CLISessionID, t.Iteration, freshClone)
+	resumeID := ""
 	var prompt string
-	if resume {
+	switch {
+	case shouldResumeAfterRetry(resolvedCLI, t.RetryAttempt, t.RetryCLISessionID, freshClone):
+		resumeID = t.RetryCLISessionID
+		prompt = retryContinuePrompt
+		log.Info("resuming CLI session after transient failure", "cli_session_id", resumeID, "attempt", t.RetryAttempt)
+	case shouldResumeSession(resolvedCLI, t.CLISessionID, t.Iteration, freshClone):
+		resumeID = t.CLISessionID
 		prompt = currentPrompt(t)
 		log.Info("resuming native CLI session", "cli_session_id", t.CLISessionID)
-	} else {
+	default:
 		prompt = e.buildPrompt(ctx, t)
 	}
+	resume := resumeID != ""
 
 	model := e.cfg.DefaultModels[resolvedCLI]
-	apiKey := ""
+	apiKey := e.resolveAIKey(ctx, t, cliMeta.AIProvider)
 	var maxTurns int
 	var maxBudget float64
 
@@ -1031,16 +1080,8 @@ func (e *Executor) runStep(ctx context.Context, t *session.Session, workDir stri
 		if t.Config.AIModel != "" {
 			model = t.Config.AIModel
 		}
-		apiKey = t.Config.AIApiKey
 		maxTurns = t.Config.MaxTurns
 		maxBudget = t.Config.MaxBudgetUSD
-	}
-
-	// If no per-session AI key, try to resolve from key registry.
-	if apiKey == "" && e.keyResolver != nil {
-		if resolved, err := e.keyResolver.ResolveAIKey(ctx, cliMeta.AIProvider); err == nil {
-			apiKey = resolved
-		}
 	}
 
 	opts := runner.RunOptions{
@@ -1063,22 +1104,22 @@ func (e *Executor) runStep(ctx context.Context, t *session.Session, workDir stri
 			e.emitOrLog(e.streamer.EmitCLIOutput(ctx, t.ID, event), log, "cli_output", t.ID)
 		},
 	}
-	if resume {
-		opts.ResumeSessionID = t.CLISessionID
-	}
+	opts.ResumeSessionID = resumeID
 
 	result, err := cliRunner.Run(ctx, opts)
 
 	// A failed --resume run (stale/lost CLI session state) gets one retry with
 	// the legacy rebuilt-context prompt before the session is failed. Skipped
-	// when the context is done (timeout / cancel / shutdown routing applies).
-	if err != nil && resume && ctx.Err() == nil {
+	// when the context is done (timeout / cancel / shutdown routing applies)
+	// and when a provider limit failure is going to be retried later anyway.
+	if err != nil && resume && ctx.Err() == nil && !e.willRetry(result) {
 		log.Warn("resume run failed, clearing CLI session id and retrying with rebuilt context",
-			"cli_session_id", t.CLISessionID, "error", err)
+			"cli_session_id", resumeID, "error", err)
 		if clearErr := e.sessionService.SetCLISessionID(ctx, t.ID, ""); clearErr != nil {
 			log.Warn("failed to clear CLI session id", "error", clearErr)
 		}
 		t.CLISessionID = ""
+		t.RetryCLISessionID = ""
 		e.emitOrLog(e.streamer.EmitSystem(ctx, t.ID, "resume_fallback", map[string]string{
 			"reason": err.Error(),
 		}), log, "resume_fallback", t.ID)

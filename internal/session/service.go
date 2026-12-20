@@ -781,21 +781,22 @@ func (s *Service) sessionToHash(t *Session) map[string]interface{} {
 // hashToSession converts a Redis hash map to a Session.
 func (s *Service) hashToSession(fields map[string]string) *Session {
 	t := &Session{
-		ID:            fields["id"],
-		Status:        Status(fields["status"]),
-		RepoURL:       fields["repo_url"],
-		ProviderKey:   fields["provider_key"],
-		Prompt:        fields["prompt"],
-		SessionType:   fields["session_type"],
-		CallbackURL:   fields["callback_url"],
-		CurrentPrompt: fields["current_prompt"],
-		CLISessionID:  fields["cli_session_id"],
-		Branch:        fields["branch"],
-		PRURL:         fields["pr_url"],
-		Error:         fields["error"],
-		TenantID:      fields["tenant_id"],
-		TraceID:       fields["trace_id"],
-		Priority:      Priority(fields["priority"]),
+		ID:                fields["id"],
+		Status:            Status(fields["status"]),
+		RepoURL:           fields["repo_url"],
+		ProviderKey:       fields["provider_key"],
+		Prompt:            fields["prompt"],
+		SessionType:       fields["session_type"],
+		CallbackURL:       fields["callback_url"],
+		CurrentPrompt:     fields["current_prompt"],
+		CLISessionID:      fields["cli_session_id"],
+		Branch:            fields["branch"],
+		PRURL:             fields["pr_url"],
+		Error:             fields["error"],
+		TenantID:          fields["tenant_id"],
+		TraceID:           fields["trace_id"],
+		Priority:          Priority(fields["priority"]),
+		RetryCLISessionID: fields["retry_cli_session_id"],
 	}
 
 	if v := fields["iteration"]; v != "" {

@@ -44,6 +44,7 @@ type Pool struct {
 	admission     AdmissionOptions
 	hostReader    HostReader
 	hostReadError sync.Once
+	delayed       *DelayedQueue
 }
 
 // NewPool creates a new worker pool.
@@ -61,6 +62,7 @@ func NewPool(
 		queueName:      queueName,
 		concurrency:    concurrency,
 		cancels:        make(map[string]context.CancelCauseFunc),
+		delayed:        NewDelayedQueue(redis, queueName),
 	}
 }
 
@@ -191,6 +193,9 @@ func (p *Pool) Start(ctx context.Context) {
 
 	metrics.WorkersTotal.Set(float64(p.concurrency))
 
+	p.wg.Add(1)
+	go p.promoteDelayed(ctx)
+
 	for i := 0; i < p.concurrency; i++ {
 		p.wg.Add(1)
 		go p.worker(ctx, i)
@@ -242,6 +247,11 @@ func (p *Pool) recoverOne(ctx context.Context, sessionID string) {
 		}
 	case session.StatusPending, session.StatusAwaitingInstruction, session.StatusReviewing:
 		// Dequeued but not started (or an interrupted review) — requeue as is.
+		if waiting, err := p.delayed.Contains(ctx, sessionID); err == nil && waiting {
+			// Parked for a retry before the crash; the promoter requeues it when due.
+			dropEntry()
+			return
+		}
 	default:
 		// Terminal — nothing to do.
 		dropEntry()
@@ -410,5 +420,29 @@ func (p *Pool) finishProcessing(sessionID string, log *slog.Logger) {
 	defer cancel()
 	if err := p.redis.Unwrap().LRem(ctx, p.processingKey(), 1, sessionID).Err(); err != nil {
 		log.Warn("failed to ack processing entry", "session_id", sessionID, "error", err)
+	}
+}
+
+// promoteDelayed moves sessions whose retry is due back to their queue.
+func (p *Pool) promoteDelayed(ctx context.Context) {
+	defer p.wg.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-ticker.C:
+			n, err := p.delayed.PromoteDue(ctx, now)
+			if err != nil {
+				if ctx.Err() == nil {
+					slog.Warn("delayed queue: promoting due sessions failed", "error", err)
+				}
+				continue
+			}
+			if n > 0 {
+				slog.Info("delayed queue: sessions requeued for retry", "count", n)
+			}
+		}
 	}
 }

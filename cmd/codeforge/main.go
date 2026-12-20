@@ -220,6 +220,13 @@ func run() error {
 		},
 	)
 
+	executor.SetTransientRetry(worker.RetryPolicy{
+		MaxAttempts:  cfg.Sessions.TransientRetry.MaxAttempts,
+		BaseDelay:    time.Duration(cfg.Sessions.TransientRetry.BaseDelaySeconds) * time.Second,
+		MaxDelay:     time.Duration(cfg.Sessions.TransientRetry.MaxDelaySeconds) * time.Second,
+		PauseSameKey: cfg.Sessions.TransientRetry.PauseSameKey,
+	}, worker.NewDelayedQueue(rdb, cfg.Workers.QueueName))
+
 	// Initialize worker pool
 	pool := worker.NewPool(
 		rdb,

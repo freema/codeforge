@@ -33,14 +33,15 @@ func quotaWaitFromHash(fields map[string]string, status Status, attempt int) *Qu
 }
 
 // SetRetryWait records that the session waits for a transient-failure retry.
-func (s *Service) SetRetryWait(ctx context.Context, sessionID string, w QuotaWait) error {
+func (s *Service) SetRetryWait(ctx context.Context, sessionID string, w QuotaWait, cliSessionID string) error {
 	stateKey := s.redis.Key("session", sessionID, "state")
 	fields := map[string]interface{}{
-		"retry_attempt":      w.Attempt,
-		"retry_at":           w.NextAttemptAt.UTC().Format(time.RFC3339Nano),
-		"retry_reason":       w.Reason,
-		"retry_max_attempts": w.MaxAttempts,
-		"updated_at":         time.Now().UTC().Format(time.RFC3339Nano),
+		"retry_attempt":        w.Attempt,
+		"retry_at":             w.NextAttemptAt.UTC().Format(time.RFC3339Nano),
+		"retry_reason":         w.Reason,
+		"retry_max_attempts":   w.MaxAttempts,
+		"retry_cli_session_id": cliSessionID,
+		"updated_at":           time.Now().UTC().Format(time.RFC3339Nano),
 	}
 	if err := s.redis.Unwrap().HSet(ctx, stateKey, fields).Err(); err != nil {
 		return fmt.Errorf("setting retry wait: %w", err)
@@ -61,7 +62,7 @@ func (s *Service) ClearRetryWait(ctx context.Context, sessionID string) error {
 // ResetRetry forgets all retry state once an iteration finished.
 func (s *Service) ResetRetry(ctx context.Context, sessionID string) error {
 	stateKey := s.redis.Key("session", sessionID, "state")
-	if err := s.redis.Unwrap().HDel(ctx, stateKey, "retry_attempt", "retry_at", "retry_reason", "retry_max_attempts").Err(); err != nil {
+	if err := s.redis.Unwrap().HDel(ctx, stateKey, "retry_attempt", "retry_at", "retry_reason", "retry_max_attempts", "retry_cli_session_id").Err(); err != nil {
 		return fmt.Errorf("resetting retry: %w", err)
 	}
 	return nil

@@ -109,8 +109,11 @@ type Session struct {
 	Priority Priority `json:"priority,omitempty"`
 
 	// RetryAttempt counts transient-failure retries of the current iteration.
-	RetryAttempt    int        `json:"-"`
-	WaitingForQuota *QuotaWait `json:"waiting_for_quota,omitempty"`
+	RetryAttempt int `json:"-"`
+	// RetryCLISessionID is the conversation of the run that failed transiently;
+	// the retry resumes it instead of starting the turn over.
+	RetryCLISessionID string     `json:"-"`
+	WaitingForQuota   *QuotaWait `json:"waiting_for_quota,omitempty"`
 
 	// Observability
 	TraceID string `json:"trace_id,omitempty"`
