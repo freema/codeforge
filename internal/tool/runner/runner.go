@@ -37,7 +37,8 @@ type RunResult struct {
 	CacheCreationInputTokens int
 	CostUSD                  float64
 	NumTurns                 int
-	CLISessionID             string // CLI-native conversation id (Claude Code session_id), empty for CLIs without one
+	CLISessionID             string            // CLI-native conversation id (Claude Code session_id), empty for CLIs without one
+	Transient                *TransientFailure // set when the run failed on a provider rate limit, overload or usage limit
 }
 
 // RunnerMeta holds CLI-specific metadata used by the executor to select

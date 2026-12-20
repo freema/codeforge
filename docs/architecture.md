@@ -48,10 +48,14 @@ Client (ScopeBot / curl)
 
 ### Worker Pool (`internal/worker/`)
 - Configurable concurrency (N goroutines)
-- Each worker moves the next session atomically into a processing list with `BLMOVE` (5s timeout) and acks it after execution — sessions survive a crash between dequeue and completion
+- Two queues: interactive (`queue:sessions`, API/UI work) and background (`queue:sessions:background`, cron schedules and webhook-triggered work). A worker takes from interactive first (`LMOVE` on both, then a 1 s `BLMOVE` on interactive), so a person never waits behind a nightly run
+- Each worker moves the next session atomically into a single processing list and acks it after execution — sessions survive a crash between dequeue and completion
+- Weighted capacity: a FIFO weighted semaphore with `workers.capacity` units (default = concurrency). A worker holds one unit while it waits for work; once it knows the session's weight (highest of session type, tools and MCP servers, default 1) it trades that unit for the full weight in one step, so two heavy sessions never deadlock and a heavy one is not starved by light ones
+- Admission (opt-in): before dequeue a worker reads host pressure through a `HostReader` (`/proc/loadavg`, `/proc/meminfo`, cgroup v2 `cpu.max` / `memory.max` / `memory.current` / `memory.stat`). Over a threshold it leaves the queue alone and checks again after `check_interval_seconds`; unreadable files mean no pressure
 - Startup recovery requeues sessions left in the processing list by the previous run (interrupted `running`/`cloning` reset to `pending`); a shutdown mid-execution requeues the session instead of failing it
 - Per-session cancellable contexts for cancel support — user cancels end as `canceled`, the CLI gets SIGTERM (SIGKILL after 15 s, whole process group)
 - Clone retries with backoff for transient git failures
+- Transient provider failures (opt-in, `sessions.transient_retry`): the runner's `FailureClassifier` reads the CLI's final error (Claude Code: `result` event `is_error` / `api_error_status` / `api_error_type`, assistant `error`, a rejected `rate_limit_event`, usage-limit text). A rate limit, overload or usage limit sets the session back to `pending` with `retry_*` fields, parks it in `<queue>:delayed` (sorted set scored by due time) and pauses its AI key (`keypause:{provider:hash}`). A pool goroutine moves due entries back to their queue every second (Lua, atomic). The retry resumes the failed run's conversation (`claude --resume`) in the existing workspace. Startup recovery leaves parked sessions to the promoter. Retries produce no failure notification, callback or schedule outcome
 - Stuck sweeper fails sessions stuck in `running`/`cloning` far past the maximum timeout (lost worker)
 - Executor orchestrates: clone -> run CLI -> diff -> report
 
@@ -192,8 +196,11 @@ All keys use configurable prefix (default: `codeforge:`).
 | `session:{id}:iterations` | List | Iteration records (JSON) |
 | `session:{id}:result` | String | Raw session result |
 | `sessions:index` | Set | Index of all session IDs |
-| `queue:sessions` | List | FIFO session queue (RPUSH/BLMOVE) |
+| `queue:sessions` | List | Interactive session queue (RPUSH/LMOVE/BLMOVE) |
+| `queue:sessions:background` | List | Background session queue (schedules, webhooks) |
 | `queue:sessions:processing` | List | Sessions being worked on — recovered/requeued on startup |
+| `queue:sessions:delayed`, `queue:sessions:background:delayed` | Sorted Set | Sessions waiting for a transient-failure retry, score = due time (ms) |
+| `keypause:{provider}:{key_hash}` | String | AI key held back until the stored time (ms), expires with it |
 | `key:{name}` | Hash | Encrypted access key |
 | `keys:index` | Set | Index of all key names |
 | `mcp:global:{name}` | Hash | Global MCP server config |
@@ -239,7 +246,7 @@ Review and instruct share the same worker pool — no separate execution path.
 
 ### States
 
-- **pending**: Session created, queued for processing
+- **pending**: Session created, queued for processing. Also the state of a session waiting for a transient-failure retry (`running → pending`); the API then shows `waiting_for_quota`
 - **cloning**: Git repository being cloned
 - **running**: AI CLI executing the prompt
 - **completed**: CLI finished, results available — user can now review, instruct, or create PR
@@ -255,7 +262,7 @@ Review and instruct share the same worker pool — no separate execution path.
 |------|----|
 | pending | cloning, running, failed |
 | cloning | running, failed |
-| running | completed, failed |
+| running | completed, failed, pending (shutdown requeue, transient retry) |
 | completed | awaiting_instruction, creating_pr, reviewing |
 | reviewing | completed, failed |
 | awaiting_instruction | running, reviewing, failed |
@@ -274,6 +281,9 @@ Review and instruct share the same worker pool — no separate execution path.
 - `codeforge_http_request_duration_seconds` (histogram) - HTTP latency
 - `codeforge_webhook_deliveries_total` (counter) - webhook outcomes
 - `codeforge_review_parse_failures_total` (counter) - review output parse failures
+- `codeforge_admission_deferred_total{reason}` (counter) - dequeues held back by host pressure (`load`, `memory`)
+- `codeforge_capacity_in_use` / `codeforge_capacity_total` (gauge) - weighted capacity taken / budget
+- `codeforge_transient_retries_total{reason}` (counter) - sessions requeued after `rate_limited`, `overloaded` or `usage_limit`
 
 ### OpenTelemetry Tracing
 - Spans: `task.execute`, `task.clone`, `task.run`

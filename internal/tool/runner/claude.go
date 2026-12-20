@@ -189,6 +189,7 @@ func (c *ClaudeRunner) Run(ctx context.Context, opts RunOptions) (*RunResult, er
 	var costUSD float64
 	var numTurns int
 	var cliSessionID string
+	classifier := newClaudeFailureClassifier()
 
 	for scanner.Scan() {
 		line := scanner.Bytes()
@@ -202,6 +203,8 @@ func (c *ClaudeRunner) Run(ctx context.Context, opts RunOptions) (*RunResult, er
 			copy(eventCopy, line)
 			opts.OnEvent(eventCopy)
 		}
+
+		classifier.Observe(line)
 
 		// Extract result text and usage from stream events
 		data := extractStreamData(line)
@@ -257,6 +260,7 @@ func (c *ClaudeRunner) Run(ctx context.Context, opts RunOptions) (*RunResult, er
 	if cmd.ProcessState != nil {
 		result.ExitCode = cmd.ProcessState.ExitCode()
 	}
+	result.Transient = classifier.Classify(err != nil, stderrBuf.String())
 
 	if err != nil {
 		slog.Warn(c.label+" CLI exited with error",

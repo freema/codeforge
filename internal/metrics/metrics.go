@@ -111,3 +111,40 @@ var (
 		[]string{"cli"},
 	)
 )
+
+var (
+	// AdmissionDeferred counts dequeue attempts held back by host pressure.
+	AdmissionDeferred = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "codeforge_admission_deferred_total",
+			Help: "Dequeue attempts deferred because the host was over an admission threshold",
+		},
+		[]string{"reason"},
+	)
+
+	// CapacityInUse tracks the weighted capacity units taken by running sessions.
+	CapacityInUse = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "codeforge_capacity_in_use",
+			Help: "Weighted capacity units currently taken by sessions",
+		},
+	)
+
+	// CapacityTotal tracks the weighted capacity budget of the worker pool.
+	CapacityTotal = promauto.NewGauge(
+		prometheus.GaugeOpts{
+			Name: "codeforge_capacity_total",
+			Help: "Weighted capacity budget of the worker pool",
+		},
+	)
+
+	// TransientRetries counts sessions requeued after a provider rate limit,
+	// overload or usage limit, by reason.
+	TransientRetries = promauto.NewCounterVec(
+		prometheus.CounterOpts{
+			Name: "codeforge_transient_retries_total",
+			Help: "Sessions requeued with a delay after a transient provider error",
+		},
+		[]string{"reason"},
+	)
+)

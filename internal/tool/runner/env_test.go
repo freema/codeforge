@@ -34,6 +34,11 @@ func TestEnvAllowed(t *testing.T) {
 		{"openai key allowed", "OPENAI_API_KEY", true},
 		{"cursor key allowed", "CURSOR_API_KEY", true},
 
+		// Browser settings for the playwright MCP server (codeforge-browser image).
+		{"playwright mcp executable path allowed", "PLAYWRIGHT_MCP_EXECUTABLE_PATH", true},
+		{"playwright mcp sandbox allowed", "PLAYWRIGHT_MCP_SANDBOX", true},
+		{"playwright browsers path allowed", "PLAYWRIGHT_BROWSERS_PATH", true},
+
 		// Network and TLS plumbing.
 		{"https proxy allowed", "HTTPS_PROXY", true},
 		{"lowercase proxy allowed", "https_proxy", true},
@@ -79,5 +84,27 @@ func TestSanitizedEnvDropsServerSecrets(t *testing.T) {
 	}
 	if !gotAPIKey {
 		t.Error("sanitizedEnv dropped ANTHROPIC_API_KEY, which the CLI needs to authenticate")
+	}
+}
+
+func TestSanitizedEnvKeepsBrowserSettings(t *testing.T) {
+	t.Setenv("PLAYWRIGHT_MCP_EXECUTABLE_PATH", "/usr/bin/chromium-browser")
+	t.Setenv("PLAYWRIGHT_MCP_HEADLESS", "true")
+
+	env := sanitizedEnv()
+
+	for _, want := range []string{
+		"PLAYWRIGHT_MCP_EXECUTABLE_PATH=/usr/bin/chromium-browser",
+		"PLAYWRIGHT_MCP_HEADLESS=true",
+	} {
+		found := false
+		for _, kv := range env {
+			if kv == want {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("sanitizedEnv dropped %q, which the playwright MCP server needs to find the browser", want)
+		}
 	}
 }

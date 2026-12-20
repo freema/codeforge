@@ -56,9 +56,18 @@ export interface Session {
   pr_number?: number;
   pr_url?: string;
   trace_id?: string;
+  priority?: "interactive" | "background";
+  waiting_for_quota?: QuotaWait;
   created_at: string;
   started_at?: string;
   finished_at?: string;
+}
+
+export interface QuotaWait {
+  reason: "rate_limited" | "overloaded" | "usage_limit" | "key_backoff";
+  attempt: number;
+  max_attempts?: number;
+  next_attempt_at: string;
 }
 
 export interface SessionConfig {

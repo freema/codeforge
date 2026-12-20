@@ -584,3 +584,31 @@ func TestRecordSessionOutcome(t *testing.T) {
 		})
 	}
 }
+
+func TestFire_Priority(t *testing.T) {
+	tests := []struct {
+		trigger string
+		want    session.Priority
+	}{
+		{TriggerCron, session.PriorityBackground},
+		{TriggerManual, session.PriorityInteractive},
+	}
+	for _, tt := range tests {
+		t.Run(tt.trigger, func(t *testing.T) {
+			store := newTestStore(t)
+			sch := seedSchedule(t, store, "@daily", true)
+			creator := &fakeCreator{}
+			s := NewScheduler(store, creator, nil, nil, time.Minute)
+
+			if _, err := s.Fire(context.Background(), sch, time.Now(), tt.trigger); err != nil {
+				t.Fatalf("Fire: %v", err)
+			}
+			if len(creator.calls) != 1 {
+				t.Fatalf("expected 1 session created, got %d", len(creator.calls))
+			}
+			if got := creator.calls[0].Priority; got != tt.want {
+				t.Errorf("priority = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
