@@ -87,7 +87,7 @@ func run() error {
 	if err := rdb.Ping(ctx); err != nil {
 		return fmt.Errorf("redis ping failed: %w", err)
 	}
-	slog.Info("redis connected", "url", cfg.Redis.URL)
+	slog.Info("redis connected", "url", redisclient.RedactURL(cfg.Redis.URL))
 
 	// Open SQLite database
 	sqliteDB, err := database.Open(cfg.SQLite.Path)
