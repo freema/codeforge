@@ -17,6 +17,7 @@ import (
 	"github.com/freema/codeforge/internal/config"
 	"github.com/freema/codeforge/internal/crypto"
 	"github.com/freema/codeforge/internal/database"
+	"github.com/freema/codeforge/internal/hardening"
 	"github.com/freema/codeforge/internal/keys"
 	"github.com/freema/codeforge/internal/logger"
 	"github.com/freema/codeforge/internal/notify"
@@ -51,6 +52,10 @@ func main() {
 }
 
 func run() error {
+	// Before anything else: keep child processes that share our UID (the AI
+	// CLI) from reading this process's environment and memory through /proc.
+	protectErr := hardening.ProtectProcess()
+
 	// Load config
 	configPath := os.Getenv("CODEFORGE_CONFIG")
 	cfg, err := config.Load(configPath)
@@ -61,6 +66,11 @@ func run() error {
 	// Setup logger
 	logger.Setup(cfg.Logging.Level, cfg.Logging.Format)
 	slog.Info("starting codeforge", "version", version)
+	if protectErr != nil {
+		slog.Warn("could not protect the server process from same-UID access; "+
+			"the AI CLI may be able to read the server environment through /proc",
+			"error", protectErr)
+	}
 
 	// Initialize tracing
 	tracingShutdown, err := tracing.Setup(context.Background(), tracing.Config{
