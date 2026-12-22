@@ -6,13 +6,16 @@
 #   docker compose -f docker-compose.production.yaml up -d
 #
 # Optional env vars:
+#   CODEFORGE_VERSION                — image tag to run, e.g. v1.1.8 (default: latest,
+#                                      which points at the most recent release).
+#                                      Pin it so upgrades are deliberate.
 #   CODEFORGE_WEBHOOKS__HMAC_SECRET  — HMAC secret for webhook callbacks
 #   CODEFORGE_WORKERS__CONCURRENCY   — number of parallel workers (default: 3)
 #   REDIS_PASSWORD                   — Redis password (recommended in production)
 
 services:
   codeforge:
-    image: ghcr.io/freema/codeforge:latest
+    image: ghcr.io/freema/codeforge:${CODEFORGE_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "8080:8080"
@@ -53,7 +56,7 @@ services:
       retries: 3
 
   ui:
-    image: ghcr.io/freema/codeforge-ui:latest
+    image: ghcr.io/freema/codeforge-ui:${CODEFORGE_VERSION:-latest}
     restart: unless-stopped
     ports:
       - "3000:3000"

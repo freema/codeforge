@@ -71,7 +71,7 @@ outputs:
 
 runs:
   using: 'docker'
-  image: 'docker://ghcr.io/freema/codeforge-action:latest'
+  image: 'docker://ghcr.io/freema/codeforge-action:v1.1.8'
   env:
     INPUT_SESSION_TYPE: ${{ inputs.session_type }}
     INPUT_PROMPT: ${{ inputs.prompt }}

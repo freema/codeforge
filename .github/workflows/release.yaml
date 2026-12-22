@@ -1,8 +1,10 @@
 name: Release
 
+# Runs for release tags only (v1.2.3). The floating major tag (v1) is moved by
+# this workflow itself and must not start another release.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*"]
 
 permissions:
   contents: write
@@ -26,7 +28,21 @@ jobs:
 
       - name: Extract version from tag
         id: version
-        run: echo "VERSION=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "MAJOR=${VERSION%%.*}" >> "$GITHUB_OUTPUT"
+
+      # action.yml pins the action image to a released version, so that
+      # `uses: freema/codeforge@v1.2.3` runs exactly that release. Refuse to
+      # publish when the pin was not updated for this tag.
+      - name: Check action.yml image pin
+        run: |
+          expected="docker://ghcr.io/freema/codeforge-action:${{ steps.version.outputs.VERSION }}"
+          if ! grep -qF "image: '${expected}'" action.yml; then
+            echo "::error file=action.yml::action.yml must reference ${expected}"
+            exit 1
+          fi
 
       - name: Build and push server image
         uses: docker/build-push-action@v6
@@ -69,3 +85,12 @@ jobs:
             ghcr.io/freema/codeforge-ui:${{ steps.version.outputs.VERSION }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      # Move the floating major tag (v1) so `uses: freema/codeforge@v1` follows
+      # releases, not every commit on main. Runs last: the pinned action image
+      # already exists when the tag moves. A tag pushed with GITHUB_TOKEN does
+      # not trigger workflows.
+      - name: Move floating major tag
+        run: |
+          git tag -f "${{ steps.version.outputs.MAJOR }}"
+          git push origin "${{ steps.version.outputs.MAJOR }}" --force

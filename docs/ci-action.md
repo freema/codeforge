@@ -215,10 +215,16 @@ Provider tokens for PR/MR comments:
 - **GitHub**: `$GITHUB_TOKEN` (per-job, no setup needed)
 - **GitLab**: `$GITLAB_TOKEN` — a project (or personal) access token with `api` scope, set as a CI/CD variable. `$CI_JOB_TOKEN` **cannot** post MR discussions; it is only picked up as a last resort and the action fails fast with a clear error when comment posting is requested with it. For cloning with a job token, git requires the username `gitlab-ci-token`.
 
+## Versions
+
+- `uses: freema/codeforge@v1` follows the latest `v1.x.y` release. `uses: freema/codeforge@v1.1.8` runs exactly that release: `action.yml` pins the action image to the same version.
+- The exit code is non-zero when the AI CLI fails (bad API key, rate limit, crash) and when a review session produces no structured review. Nothing is posted to the PR/MR in either case; the raw CLI output stays available in the `output` output.
+
 ## Docker Image
 
 ```bash
-docker pull ghcr.io/freema/codeforge-action:latest
+docker pull ghcr.io/freema/codeforge-action:v1.1.8   # a specific release
+docker pull ghcr.io/freema/codeforge-action:latest   # the most recent release
 ```
 
 ~130 MB base image (Alpine + git + Node.js). The selected CLI is installed at runtime via npm (~30s, negligible vs 2-5 min AI execution).
