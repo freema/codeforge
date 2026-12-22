@@ -32,16 +32,21 @@ decide what else to run, with approvals disabled. Repository content is
 attacker-controlled input, and prompt injection from within a repository is a
 realistic path — not a theoretical one.
 
-**Current isolation:** the AI CLI runs in the same container as the server,
-dropped to a non-root user. That is a privilege boundary, not isolation. There
-is no per-session container, VM, or network policy yet.
+**Current isolation:** the AI CLI runs in the same container as the server
+and, in the published image, as the same non-root user (UID 1000). There is no
+privilege boundary between the two processes, and no per-session container,
+VM, or network policy yet.
 
 What the server does contain:
 
-- The CLI subprocess receives an allowlisted environment rather than the
-  server's, so the encryption key protecting the credential registry, the
-  operator token, webhook secrets and the Redis URL never enter a session
+- The CLI subprocess is started with an allowlisted environment rather than
+  the server's, so the encryption key protecting the credential registry, the
+  operator token, webhook secrets and the Redis URL are not passed to it
   (`internal/tool/runner/env.go`).
+- On Linux the server marks its own process as non-dumpable at start. A
+  process sharing its UID then cannot read the server's environment or memory
+  through `/proc`, or attach to it with ptrace (`internal/hardening`). Releases
+  before 1.1.8 did not do this.
 - Git credentials are supplied through short-lived `GIT_ASKPASS` scripts that
   are removed before the CLI starts. Tokens never reach the URL or
   `.git/config`, and the script answers only for the host the session was
@@ -58,7 +63,11 @@ What the server does contain:
   hard-coded invariant, not a configuration flag.
 
 What it does not do yet: isolate sessions from each other, from the SQLite
-database on the shared filesystem, or from the network. Per-session
+database on the shared filesystem, or from the network. Code run in a session
+can read and modify `/data/codeforge.db` (provider tokens and API keys are
+stored encrypted; session content, settings and MCP server configuration are
+not) and other sessions' workspaces, and can
+connect to Redis unless Redis requires a password. Per-session
 sandboxing, a credential-injecting model proxy, default-deny egress and a
 read-only tool tier for untrusted authors are planned.
 
@@ -73,6 +82,8 @@ Until per-session isolation lands:
   workloads, and never expose the Docker socket to it.
 - Pin a released image tag rather than tracking `:latest`, so upgrades are
   deliberate.
+- Set a Redis password. The session cannot read the Redis URL, but it can
+  reach an unauthenticated Redis over the container network.
 - Scope provider tokens to the repositories that actually need them, and rotate
   them if a session ever behaves unexpectedly.
 
