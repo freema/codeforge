@@ -23,11 +23,16 @@ const defaultBranch = "main"
 // CIExecutor runs a single CI session — no Redis, no queue, no HTTP server.
 type CIExecutor struct {
 	cfg Config
+	// postReview posts a parsed review to the PR/MR. A field so tests can
+	// observe whether a review would have been published.
+	postReview func(ctx context.Context, ciCtx *CIContext, reviewResult *review.ReviewResult) (string, error)
 }
 
 // NewCIExecutor creates a CI executor with the given configuration.
 func NewCIExecutor(cfg Config) *CIExecutor {
-	return &CIExecutor{cfg: cfg}
+	e := &CIExecutor{cfg: cfg}
+	e.postReview = e.postReviewComments
+	return e
 }
 
 // Execute runs the CI session and returns an exit code (0 = success, 1 = failure/request_changes).
@@ -114,10 +119,27 @@ func (e *CIExecutor) Execute(ctx context.Context) int {
 		},
 	})
 
-	duration := time.Since(startTime)
+	return e.finishRun(ctx, ciCtx, result, err, time.Since(startTime))
+}
 
-	if err != nil && result == nil {
-		slog.Error("CLI execution failed", "error", err, "duration", duration)
+// finishRun turns the CLI run outcome into the action's exit code.
+func (e *CIExecutor) finishRun(ctx context.Context, ciCtx *CIContext, result *runner.RunResult, runErr error, duration time.Duration) int {
+	// The runner returns a result together with the error when the CLI exits
+	// non-zero. Whatever text it printed is an error message, not a result:
+	// fail the job and publish nothing.
+	if runErr != nil {
+		attrs := []any{"error", runErr, "duration", duration}
+		if result != nil {
+			attrs = append(attrs, "exit_code", result.ExitCode)
+			if result.Output != "" {
+				attrs = append(attrs, "output", truncateForLog(result.Output))
+			}
+		}
+		slog.Error("CLI execution failed", attrs...)
+		return 1
+	}
+	if result == nil {
+		slog.Error("CLI returned no result", "duration", duration)
 		return 1
 	}
 
@@ -297,6 +319,15 @@ func (e *CIExecutor) createRunner() runner.Runner {
 	}
 }
 
+// truncateForLog keeps log lines bounded.
+func truncateForLog(s string) string {
+	const limit = 2000
+	if len(s) > limit {
+		return s[:limit] + "... (truncated)"
+	}
+	return s
+}
+
 // handleResult processes the CLI output based on session type.
 func (e *CIExecutor) handleResult(ctx context.Context, ciCtx *CIContext, result *runner.RunResult, duration time.Duration) int {
 	switch e.cfg.SessionType {
@@ -313,12 +344,15 @@ func (e *CIExecutor) handleResult(ctx context.Context, ciCtx *CIContext, result 
 }
 
 func (e *CIExecutor) handleReviewResult(ctx context.Context, ciCtx *CIContext, result *runner.RunResult, duration time.Duration) int {
-	// Parse review output
-	reviewResult, err := review.ParseReviewOutput(result.Output)
-	if err != nil {
-		slog.Warn("failed to parse review output, using raw output", "error", err)
-		fmt.Println(result.Output)
-		return 0
+	// Only a structured review is published. Free text (an error message, a
+	// refusal, a truncated answer) must not end up on the PR as a review or
+	// let the job pass as if a review had happened.
+	reviewResult, ok := review.ParseStructured(result.Output)
+	if !ok {
+		slog.Error("CLI output is not a structured review; nothing was posted",
+			"output", truncateForLog(result.Output))
+		e.writeOutput(ciCtx, nil, result.Output, result.InputTokens, result.OutputTokens, "")
+		return 1
 	}
 
 	reviewResult.DurationSeconds = duration.Seconds()
@@ -328,7 +362,7 @@ func (e *CIExecutor) handleReviewResult(ctx context.Context, ciCtx *CIContext, r
 	// can be included in the CI outputs.
 	var reviewURL string
 	if e.cfg.PostComments && ciCtx.PRNumber > 0 && e.cfg.ProviderToken != "" {
-		url, err := e.postReviewComments(ctx, ciCtx, reviewResult)
+		url, err := e.postReview(ctx, ciCtx, reviewResult)
 		if err != nil {
 			slog.Error("failed to post review comments", "error", err)
 			// Don't fail the action for comment posting failures

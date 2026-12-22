@@ -23,30 +23,43 @@ var validSeverities = map[string]bool{
 	"suggestion": true,
 }
 
-// ParseReviewOutput extracts a ReviewResult from raw CLI output.
-// It tries (in order): direct JSON, markdown code block, heuristic brace matching, and fallback.
-func ParseReviewOutput(raw string) (*ReviewResult, error) {
+// ParseStructured extracts a ReviewResult from raw CLI output and reports
+// whether the output actually contained one. It tries (in order): direct JSON,
+// markdown code block, heuristic brace matching.
+func ParseStructured(raw string) (*ReviewResult, bool) {
 	trimmed := strings.TrimSpace(raw)
 
 	// Strategy 1: direct JSON unmarshal
 	if r, ok := tryUnmarshal(trimmed); ok {
-		return postProcess(r), nil
+		return postProcess(r), true
 	}
 
 	// Strategy 2: extract from ```json ... ``` markdown block
 	if matches := markdownJSONBlock.FindStringSubmatch(raw); len(matches) > 1 {
 		if r, ok := tryUnmarshal(strings.TrimSpace(matches[1])); ok {
-			return postProcess(r), nil
+			return postProcess(r), true
 		}
 	}
 
 	// Strategy 3: heuristic — find JSON object containing "verdict"
 	if r := heuristicExtract(raw); r != nil {
-		return postProcess(r), nil
+		return postProcess(r), true
 	}
 
-	// Strategy 4: fallback
-	summary := trimmed
+	return nil, false
+}
+
+// ParseReviewOutput extracts a ReviewResult from raw CLI output. When the
+// output holds no structured review it falls back to a "comment" verdict with
+// the raw text as summary, so it never fails; callers that must not treat
+// arbitrary text (such as a CLI error message) as a review use ParseStructured.
+func ParseReviewOutput(raw string) (*ReviewResult, error) {
+	if r, ok := ParseStructured(raw); ok {
+		return r, nil
+	}
+
+	// Fallback
+	summary := strings.TrimSpace(raw)
 	if len(summary) > 500 {
 		summary = summary[:500]
 	}
