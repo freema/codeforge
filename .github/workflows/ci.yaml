@@ -1,9 +1,11 @@
 name: CI
 
+# Manual only. Run the checks locally before pushing (go vet, go test,
+# golangci-lint, and eslint/tsc/build in web/); start this workflow from the
+# Actions tab when a full run on a clean machine is wanted. Releases are built
+# by release.yaml on version tags.
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 env:
   GO_VERSION: '1.27'
@@ -31,7 +33,7 @@ jobs:
       - name: Run unit tests
         run: go test -race -coverprofile=coverage.out -covermode=atomic ./...
       - name: Upload coverage
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main'
         uses: codecov/codecov-action@v4
         with:
           files: coverage.out
