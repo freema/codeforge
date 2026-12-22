@@ -16,7 +16,7 @@ func TestCLIHandler_List(t *testing.T) {
 	registry.Register("codex", runner.NewCodexRunner("codex"), runner.RunnerMeta{AIProvider: "openai"})
 
 	configs := map[string]CLIInfo{
-		"claude-code": {Name: "claude-code", BinaryPath: "claude", DefaultModel: "claude-sonnet-4-6-20250627"},
+		"claude-code": {Name: "claude-code", BinaryPath: "claude", DefaultModel: "claude-sonnet-5-6"},
 		"codex":       {Name: "codex", BinaryPath: "codex"},
 	}
 

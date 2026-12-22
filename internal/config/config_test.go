@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 )
 
@@ -197,5 +198,21 @@ func TestLoad_NoConfigPath_DefaultFallback(t *testing.T) {
 
 	if cfg.Redis.URL != "redis://localhost:6379" {
 		t.Errorf("redis.url: got %s, want redis://localhost:6379", cfg.Redis.URL)
+	}
+}
+
+// The default Claude model list is what the UI offers out of the box. Every
+// current-generation model ID is dateless; a dated ID in the defaults is a
+// model from an older generation that has been or will soon be retired.
+func TestDefaultClaudeModels_NoDatedOrRetiredIDs(t *testing.T) {
+	models := Defaults().CLI.ClaudeCode.Models
+	if len(models) == 0 {
+		t.Fatal("no default Claude models")
+	}
+	dated := regexp.MustCompile(`-\d{8}$`)
+	for _, m := range models {
+		if dated.MatchString(m) {
+			t.Errorf("default model %q has a date suffix", m)
+		}
 	}
 }

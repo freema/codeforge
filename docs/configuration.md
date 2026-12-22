@@ -242,8 +242,8 @@ cli:
     path: "claude"
     default_model: ""   # empty = use Claude Code's built-in default
     models:             # selectable models offered to the UI
-      - "claude-sonnet-4-6-20250627"
-      - "claude-opus-4-6-20250625"
+      - "claude-sonnet-5-6"
+      - "claude-opus-5-6"
   codex:
     path: "codex"
     default_model: ""   # empty = use Codex CLI's built-in default

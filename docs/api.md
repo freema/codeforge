@@ -171,7 +171,7 @@ Request:
   "config": {
     "timeout_seconds": 600,
     "cli": "claude-code",
-    "ai_model": "claude-sonnet-4-20250514",
+    "ai_model": "claude-sonnet-5-6",
     "ai_api_key": "sk-ant-...",
     "max_turns": 20,
     "source_branch": "develop",
@@ -308,7 +308,7 @@ Response `200`:
     "summary": "Good implementation with minor suggestions",
     "issues": [],
     "auto_fixable": false,
-    "reviewed_by": "claude-code:claude-sonnet-4-20250514",
+    "reviewed_by": "claude-code:claude-sonnet-5-6",
     "duration_seconds": 22.3
   },
   "iteration": 2,
@@ -368,7 +368,7 @@ Request (all fields optional):
 ```json
 {
   "cli": "claude-code",
-  "model": "claude-sonnet-4-20250514"
+  "model": "claude-sonnet-5-6"
 }
 ```
 
@@ -787,7 +787,7 @@ Response `200`:
     {
       "name": "claude-code",
       "binary_path": "/usr/local/bin/claude",
-      "default_model": "claude-sonnet-4-20250514",
+      "default_model": "claude-sonnet-5-6",
       "available": true,
       "is_default": true
     },

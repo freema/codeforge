@@ -189,10 +189,10 @@ func Defaults() *Config {
 				Path:         "claude",
 				DefaultModel: "",
 				Models: []string{
-					"claude-sonnet-4-6-20250627",
-					"claude-opus-4-6-20250625",
-					"claude-sonnet-4-20250514",
-					"claude-opus-4-20250514",
+					"claude-sonnet-5-6",
+					"claude-opus-5-6",
+					"claude-haiku-5-5",
+					"claude-fable-5-2",
 				},
 			},
 			Codex: CodexConfig{
